@@ -296,8 +296,23 @@ def test_open_hand_move_gates_eye_tracking_and_locks_on_fist() -> None:
         out = stab.update(1600.0, 850.0, 0.9, t)
         assert out.is_locked is True and (out.x, out.y) == (400.0, 300.0)
 
-    # Open full hand: cursor follows eyes smoothly straight to (1600, 850)!
+    # Open full hand: cursor follows eyes smoothly straight to (1600, 850), filtering ONCE per frame!
     stab.set_gaze_move_active(True, t)
+    orig_filter = stab._filter.filter
+    call_count = 0
+
+    def _counting_filter(*args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        return orig_filter(*args, **kwargs)
+
+    stab._filter.filter = _counting_filter  # type: ignore[method-assign]
+    t += 0.033
+    stab.update(1600.0, 850.0, 0.9, t)  # frame 1: outlier confirmation buffer
+    t += 0.033
+    stab.update(1600.0, 850.0, 0.9, t)  # frame 2: confirmed move -> filtered EXACTLY once
+    assert call_count == 1
+    stab._filter.filter = orig_filter  # type: ignore[method-assign]
     for _ in range(20):
         t += 0.033
         moving = stab.update(1600.0, 850.0, 0.9, t)

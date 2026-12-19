@@ -52,7 +52,14 @@ from interaction.click_executor import ClickExecutor
 from interaction.element_detector import DetectedElement, ElementDetector
 from interaction.gesture_controller import GestureEventType
 from overlay.discovery_overlay import DiscoveryRingOverlay
-from overlay.grid_overlay import GridCell, GridOverlay, select_best_grid_cell
+from overlay.grid_overlay import (
+    CalibrationAnchor,
+    GridCell,
+    GridOverlay,
+    build_calibration_anchors,
+    select_best_grid_cell,
+    select_grid_cell_calibrated,
+)
 from overlay.virtual_cursor import VirtualCursorOverlay, get_win32_ex_style
 from tracking.face_tracker import FaceTracker
 from tracking.hand_tracker import HandTrackerWorker
@@ -278,6 +285,11 @@ class Eye68Controller(QObject):
         self._selected_element_idx: int = -1
         self._active_grid_cell: GridCell | None = None
         self._active_grid_frac: float = 0.0
+        self._pending_grid_cell: GridCell | None = None
+        self._pending_grid_since_ts: float = 0.0
+        self._grid_anchors: list[CalibrationAnchor] = []
+        self._grid_anchor_sigma: float = 1.3
+        self._grid_cv_mean_px: float = 0.0
         self._last_grid_sig: tuple[bool, int, int, bool] = (
             bool(self.settings.grid.enabled),
             int(self.settings.grid.rows),
@@ -355,6 +367,8 @@ class Eye68Controller(QObject):
         self.grid_overlay.update_config(self.settings.grid, self.screen_info)
         self._active_grid_cell = None
         self._active_grid_frac = 0.0
+        self._pending_grid_cell = None
+        self._pending_grid_since_ts = 0.0
         self._last_grid_render_key = None
         self.dashboard.set_screen_info(self.screen_info)
 
@@ -467,6 +481,8 @@ class Eye68Controller(QObject):
         self.grid_overlay.update_config(self.settings.grid, self.screen_info)
         self._active_grid_cell = None
         self._active_grid_frac = 0.0
+        self._pending_grid_cell = None
+        self._pending_grid_since_ts = 0.0
         self._last_grid_render_key = None
         self._last_grid_sig = (
             flag,
@@ -571,7 +587,15 @@ class Eye68Controller(QObject):
         ex, ey = elem.center_phys
         self.pipeline.snap_to_element(ex, ey, now_ts)
         self._cursor_phys = (ex, ey)
-        self.overlay.update_cursor_physical(ex, ey, fade_opacity=1.0, is_frozen=False)
+        self.overlay.update_cursor_physical(
+            ex,
+            ey,
+            fade_opacity=1.0,
+            is_frozen=False,
+            smooth_glide=True,
+            glide_ms=180.0,
+            now_ts=now_ts,
+        )
         self.discovery_overlay.update_state(
             center_phys=self._ring_center_phys,
             radius_phys=self._ring_radius_phys,
@@ -593,19 +617,35 @@ class Eye68Controller(QObject):
     def _on_camera_state(self, state: CameraState, _message: str) -> None:
         self._last_camera_state = state
 
+    def _refresh_grid_anchors(self) -> None:
+        self._grid_anchors, self._grid_anchor_sigma, self._grid_cv_mean_px = build_calibration_anchors(
+            self.pipeline.profile
+        )
+        if self._grid_anchors:
+            logger.info(
+                "Loaded %d calibration grid anchors (sigma=%.2f, cv_mean=%.1f px)",
+                len(self._grid_anchors),
+                self._grid_anchor_sigma,
+                self._grid_cv_mean_px,
+            )
+
     def _load_active_profile(self) -> None:
         name = self.settings.calibration.active_profile_name
         if not name:
+            self._refresh_grid_anchors()
             return
         try:
             prof = load_profile(name, self.settings.profiles_dir)
             self.pipeline.set_profile(prof)
+            self._refresh_grid_anchors()
             self.dashboard.show_profile(prof)
             logger.info("Loaded calibration profile '%s'", name)
         except FileNotFoundError:
+            self._refresh_grid_anchors()
             self.dashboard.show_profile(None)
         except Exception as exc:
             logger.warning("Failed loading profile '%s': %s", name, exc)
+            self._refresh_grid_anchors()
             self.dashboard.show_profile(None)
 
     def show(self, start_minimized: bool = False) -> None:
@@ -627,6 +667,8 @@ class Eye68Controller(QObject):
         self._last_frame_id = -1
         self._active_grid_cell = None
         self._active_grid_frac = 0.0
+        self._pending_grid_cell = None
+        self._pending_grid_since_ts = 0.0
         self._last_grid_render_key = None
         self._clear_discovery_ring()
         self.pipeline.start()
@@ -647,6 +689,8 @@ class Eye68Controller(QObject):
         self._clear_discovery_ring()
         self._active_grid_cell = None
         self._active_grid_frac = 0.0
+        self._pending_grid_cell = None
+        self._pending_grid_since_ts = 0.0
         self._last_grid_render_key = None
         self.grid_overlay.hide_overlay()
         self.pipeline.stop()
@@ -741,6 +785,7 @@ class Eye68Controller(QObject):
         prof = session.profile
         save_profile(prof, self.settings.profiles_dir)
         self.pipeline.set_profile(prof)
+        self._refresh_grid_anchors()
         self.dashboard.show_profile(prof)
         QMessageBox.information(
             self.dashboard,
@@ -759,6 +804,7 @@ class Eye68Controller(QObject):
         self.settings.calibration.active_profile_name = profile.name
         self.settings.save()
         self.pipeline.set_profile(profile)
+        self._refresh_grid_anchors()
         self.dashboard.refresh_profiles(select_name=profile.name)
         self.dashboard.show_profile(profile)
 
@@ -860,11 +906,13 @@ class Eye68Controller(QObject):
     def _on_profile_selected(self, name: str) -> None:
         if not name:
             self.pipeline.set_profile(None)
+            self._refresh_grid_anchors()
             self.dashboard.show_profile(None)
             return
         try:
             prof = load_profile(name, self.settings.profiles_dir)
             self.pipeline.set_profile(prof)
+            self._refresh_grid_anchors()
             self.dashboard.show_profile(prof)
             self.settings.calibration.active_profile_name = prof.name
             self.settings.save()
@@ -876,6 +924,7 @@ class Eye68Controller(QObject):
         if self.settings.calibration.active_profile_name == name:
             self.settings.calibration.active_profile_name = ""
             self.pipeline.set_profile(None)
+            self._refresh_grid_anchors()
             self.dashboard.show_profile(None)
             self.settings.save()
         self.dashboard.refresh_profiles(select_name="")
@@ -898,6 +947,8 @@ class Eye68Controller(QObject):
         if grid_changed:
             self._active_grid_cell = None
             self._active_grid_frac = 0.0
+            self._pending_grid_cell = None
+            self._pending_grid_since_ts = 0.0
             self._last_grid_render_key = None
             self._clear_discovery_ring()
         if not self.settings.grid.enabled:
@@ -1037,30 +1088,98 @@ class Eye68Controller(QObject):
         if grid_enabled and self.grid_overlay.cells:
             is_steering_grid = bool(stab.valid and (hand_steering or not stab.is_locked) and not self._ring_active)
             if is_steering_grid:
-                cell, frac = select_best_grid_cell(self.grid_overlay.cells, stab.x, stab.y, ring_r)
-                self._active_grid_cell = cell
-                self._active_grid_frac = frac
+                prof = self.pipeline.profile
+                matching_model = (
+                    prof.model
+                    if (
+                        prof is not None
+                        and snap.features is not None
+                        and prof.backend_name == snap.features.backend_name
+                    )
+                    else None
+                )
+                feat_vec = snap.features.feature_vector if snap.features is not None else None
+                cand_cell, cand_frac, eff_r = select_grid_cell_calibrated(
+                    self.grid_overlay.cells,
+                    self.screen_info,
+                    stab.x,
+                    stab.y,
+                    ring_r,
+                    feature_vector=feat_vec,
+                    model=matching_model,
+                    anchors=self._grid_anchors if matching_model is not None else None,
+                    anchor_sigma=self._grid_anchor_sigma,
+                    cv_mean_px=self._grid_cv_mean_px if matching_model is not None else 0.0,
+                    current_cell=self._active_grid_cell,
+                    switch_margin=float(self.settings.grid.switch_margin),
+                    use_calibration_match=bool(self.settings.grid.use_calibration_matching),
+                )
+                dwell_s = max(0.0, float(self.settings.grid.cell_switch_dwell_ms) / 1000.0)
+                if self._active_grid_cell is None:
+                    self._active_grid_cell = cand_cell
+                    self._active_grid_frac = cand_frac
+                    self._pending_grid_cell = None
+                elif cand_cell.index == self._active_grid_cell.index:
+                    self._active_grid_frac = cand_frac
+                    self._pending_grid_cell = None
+                else:
+                    if (
+                        self._pending_grid_cell is None
+                        or self._pending_grid_cell.index != cand_cell.index
+                    ):
+                        self._pending_grid_cell = cand_cell
+                        self._pending_grid_since_ts = now_ui
+                    if (now_ui - self._pending_grid_since_ts) >= dwell_s:
+                        self._active_grid_cell = cand_cell
+                        self._active_grid_frac = cand_frac
+                        self._pending_grid_cell = None
+                cell = self._active_grid_cell
+                frac = self._active_grid_frac
                 render_key: tuple[Any, ...] = (
                     cell.index,
                     int(round(frac * 100)),
                     True,
                     int(round(stab.x)),
                     int(round(stab.y)),
-                    int(round(ring_r)),
+                    int(round(eff_r)),
                 )
                 if render_key != self._last_grid_render_key:
                     self._last_grid_render_key = render_key
                     self.grid_overlay.update_state(
                         cell.index,
                         frac,
-                        circle_phys=(stab.x, stab.y, ring_r),
+                        circle_phys=(stab.x, stab.y, eff_r),
                         is_steering=True,
                     )
                 if not stab.is_element_locked:
                     self._cursor_phys = cell.center_phys
             else:
+                self._pending_grid_cell = None
                 if self._active_grid_cell is None and stab.valid:
-                    cell, frac = select_best_grid_cell(self.grid_overlay.cells, stab.x, stab.y, ring_r)
+                    prof = self.pipeline.profile
+                    matching_model = (
+                        prof.model
+                        if (
+                            prof is not None
+                            and snap.features is not None
+                            and prof.backend_name == snap.features.backend_name
+                        )
+                        else None
+                    )
+                    feat_vec = snap.features.feature_vector if snap.features is not None else None
+                    cell, frac, _eff_r = select_grid_cell_calibrated(
+                        self.grid_overlay.cells,
+                        self.screen_info,
+                        stab.x,
+                        stab.y,
+                        ring_r,
+                        feature_vector=feat_vec,
+                        model=matching_model,
+                        anchors=self._grid_anchors if matching_model is not None else None,
+                        anchor_sigma=self._grid_anchor_sigma,
+                        cv_mean_px=self._grid_cv_mean_px if matching_model is not None else 0.0,
+                        use_calibration_match=bool(self.settings.grid.use_calibration_matching),
+                    )
                     self._active_grid_cell = cell
                     self._active_grid_frac = frac
                 idx = self._active_grid_cell.index if self._active_grid_cell is not None else -1
@@ -1096,6 +1215,10 @@ class Eye68Controller(QObject):
         if self.discovery_overlay.isVisible() and (now_ui - self.discovery_overlay._ripple_start_ts) <= 0.48:
             self.discovery_overlay.update()
 
+        use_smooth_glide = bool(
+            stab.is_element_locked
+            or (grid_enabled and self._active_grid_cell is not None)
+        )
         if stab.is_element_locked or self._ring_active or (grid_enabled and self._active_grid_cell is not None):
             draw_x, draw_y = self._cursor_phys
         else:
@@ -1105,6 +1228,9 @@ class Eye68Controller(QObject):
             phys_y=draw_y,
             fade_opacity=stab.opacity,
             is_frozen=stab.is_frozen,
+            smooth_glide=use_smooth_glide,
+            glide_ms=180.0 if stab.is_element_locked else float(self.settings.grid.cursor_glide_ms),
+            now_ts=now_ui,
         )
 
     def exit_app(self) -> None:

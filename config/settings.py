@@ -299,6 +299,10 @@ class GridSettings:
     show_cell_labels: bool = True
     grid_line_opacity: float = 0.24
     scan_full_cell: bool = True
+    switch_margin: float = 0.14
+    cell_switch_dwell_ms: float = 220.0
+    cursor_glide_ms: float = 420.0
+    use_calibration_matching: bool = True
 
 
 @dataclass

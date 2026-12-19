@@ -8,7 +8,9 @@ replaces, or injects events into the real Windows mouse cursor.
 from __future__ import annotations
 
 import logging
+import math
 import sys
+import time
 from typing import Any
 
 from PySide6.QtCore import QPointF, Qt
@@ -93,6 +95,11 @@ class VirtualCursorOverlay(QWidget):
             screen.logical_x + screen.logical_width * 0.5,
             screen.logical_y + screen.logical_height * 0.5,
         )
+        self._gliding: bool = False
+        self._glide_start_ts: float = 0.0
+        self._glide_duration_s: float = 0.16
+        self._glide_from: tuple[float, float] = self._logical_pos
+        self._glide_to: tuple[float, float] = self._logical_pos
         self._pixmap_cache: QPixmap | None = None
         self._cache_key: tuple[Any, ...] | None = None
 
@@ -228,17 +235,56 @@ class VirtualCursorOverlay(QWidget):
         elif self._fade_opacity > 0.01 and not self.isVisible():
             self.show()
 
+    def tick_animation(self, now_ts: float | None = None) -> None:
+        """Advance calm smoothstep ease-in-out glide at UI refresh rate (60 Hz)."""
+        if not self._gliding:
+            return
+        now = time.perf_counter() if now_ts is None else float(now_ts)
+        t = min(1.0, max(0.0, (now - self._glide_start_ts) / max(0.04, self._glide_duration_s)))
+        eased = t * t * (3.0 - 2.0 * t)
+        lx = self._glide_from[0] + (self._glide_to[0] - self._glide_from[0]) * eased
+        ly = self._glide_from[1] + (self._glide_to[1] - self._glide_from[1]) * eased
+        self._logical_pos = (lx, ly)
+        if t >= 1.0:
+            self._logical_pos = self._glide_to
+            self._gliding = False
+        if self.isVisible():
+            self._reposition_widget()
+
     def update_cursor_physical(
         self,
         phys_x: float,
         phys_y: float,
         fade_opacity: float,
         is_frozen: bool = False,
+        *,
+        smooth_glide: bool = False,
+        glide_ms: float = 160.0,
+        now_ts: float | None = None,
     ) -> None:
         """Move and fade the virtual cursor using physical screen pixel coordinates."""
         lx, ly = self.screen.physical_to_logical(phys_x, phys_y)
-        self._logical_pos = self.screen.clamp_logical(lx, ly)
+        target = self.screen.clamp_logical(lx, ly)
         self._fade_opacity = max(0.0, min(1.0, float(fade_opacity)))
+        now = time.perf_counter() if now_ts is None else float(now_ts)
+
+        if smooth_glide:
+            dist_target = math.hypot(target[0] - self._glide_to[0], target[1] - self._glide_to[1])
+            dist_cur = math.hypot(target[0] - self._logical_pos[0], target[1] - self._logical_pos[1])
+            if dist_cur >= 4.0 and (not self._gliding or dist_target >= 2.0):
+                self._glide_from = self._logical_pos
+                self._glide_to = target
+                self._glide_start_ts = now
+                self._glide_duration_s = max(0.06, float(glide_ms) / 1000.0)
+                self._gliding = True
+            if self._gliding:
+                self.tick_animation(now)
+            else:
+                self._logical_pos = target
+        else:
+            self._gliding = False
+            self._glide_to = target
+            self._logical_pos = target
 
         if is_frozen != self._is_frozen:
             self._is_frozen = is_frozen

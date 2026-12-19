@@ -97,6 +97,183 @@ def test_select_best_grid_cell_picks_highest_area_across_borders() -> None:
     assert 0.1 < frac_tl < 0.6
 
 
+def test_select_best_grid_cell_hysteresis_prevents_border_flicker() -> None:
+    screen = _sample_screen()
+    cells = build_grid_cells(screen, 4, 4)  # Vertical border between col 1 and col 2 at x=960.
+    c_left, _ = select_best_grid_cell(cells, 900.0, 405.0, 140.0)
+    assert (c_left.row, c_left.col) == (1, 1)
+
+    # Slight wobble just past border (968 px => ~3% overlap edge) keeps c_left!
+    c_hold, _ = select_best_grid_cell(
+        cells, 968.0, 405.0, 140.0, current_cell=c_left, switch_margin=0.08
+    )
+    assert (c_hold.row, c_hold.col) == (1, 1)
+
+    # Deliberate look clearly into R2C3 (1010 px) switches immediately!
+    c_switch, _ = select_best_grid_cell(
+        cells, 1010.0, 405.0, 140.0, current_cell=c_left, switch_margin=0.08
+    )
+    assert (c_switch.row, c_switch.col) == (1, 2)
+
+
+def test_virtual_cursor_smooth_glide_interpolates_and_settles() -> None:
+    from PySide6.QtWidgets import QApplication
+    from config.settings import OverlaySettings
+    from overlay.virtual_cursor import VirtualCursorOverlay
+
+    app = QApplication.instance() or QApplication([])
+    screen = _sample_screen()
+    ov = VirtualCursorOverlay(OverlaySettings(enabled=True), screen)
+    try:
+        # Place instantly at (240, 135) physical.
+        ov.update_cursor_physical(240.0, 135.0, 1.0, smooth_glide=False, now_ts=0.0)
+        start_lx, start_ly = ov._logical_pos
+
+        # Smooth glide to (1200, 675) physical over 420 ms using calm smoothstep ease-in-out.
+        ov.update_cursor_physical(1200.0, 675.0, 1.0, smooth_glide=True, glide_ms=420.0, now_ts=1.0)
+        target_lx, target_ly = ov._glide_to
+        assert ov._gliding is True
+
+        # Early glide (t = 0.25 => smoothstep = 0.15625) starts gently instead of whipping across screen.
+        ov.tick_animation(1.105)
+        early_lx, _ = ov._logical_pos
+        assert early_lx == pytest.approx(start_lx + (target_lx - start_lx) * 0.15625, abs=1.0)
+
+        # Mid-glide (t = 0.5 => smoothstep = 0.5) is exactly halfway.
+        ov.tick_animation(1.21)
+        mid_lx, mid_ly = ov._logical_pos
+        assert mid_lx == pytest.approx(0.5 * (start_lx + target_lx), abs=1.0)
+        assert mid_ly == pytest.approx(0.5 * (start_ly + target_ly), abs=1.0)
+
+        # Settled at t >= 1.0 lands on exact cell center with zero drift.
+        ov.tick_animation(1.45)
+        assert ov._gliding is False
+        assert ov._logical_pos == pytest.approx((target_lx, target_ly), abs=1e-6)
+    finally:
+        ov.hide()
+        ov.deleteLater()
+        app.processEvents()
+
+
+def test_select_grid_cell_calibrated_snaps_inward_corner_to_true_cell() -> None:
+    import numpy as np
+    from overlay.grid_overlay import CalibrationAnchor, select_grid_cell_calibrated
+
+    screen = _sample_screen()
+    cells = build_grid_cells(screen, 4, 4)
+
+    class _DummyModel:
+        feature_names = ("f0", "f1")
+
+        @staticmethod
+        def _build_design(X: np.ndarray) -> np.ndarray:
+            return X
+
+    anchors = [
+        CalibrationAnchor(0, 0.06, 0.06, 480.0, np.array([-2.0, -2.0]), 0.30, 0.25),  # R1C1 corner
+        CalibrationAnchor(1, 0.35, 0.35, 65.0, np.array([0.0, 0.0]), 0.35, 0.35),     # R2C2 inner
+        CalibrationAnchor(2, 0.94, 0.94, 300.0, np.array([2.0, 2.0]), 0.78, 0.85),    # R4C4 corner
+    ]
+
+    # Suppose raw prediction pulled inward into R2C2 (540, 290), BUT live eye features
+    # closely match the calibrated R1C1 corner anchor [-1.95, -2.02]!
+    cell, score, eff_r = select_grid_cell_calibrated(
+        cells,
+        screen,
+        540.0,
+        290.0,
+        140.0,
+        feature_vector=np.array([-1.95, -2.02]),
+        model=_DummyModel(),
+        anchors=anchors,
+        anchor_sigma=1.2,
+        cv_mean_px=155.0,
+        use_calibration_match=True,
+    )
+    assert (cell.row, cell.col) == (0, 0)
+    assert cell.label == "R1C1"
+    assert eff_r >= 135.0
+    assert 0.3 < score <= 1.0
+
+    # Disabling calibration matching falls back cleanly to pure circle overlap (R2C2).
+    cell_raw, _, _ = select_grid_cell_calibrated(
+        cells,
+        screen,
+        540.0,
+        290.0,
+        140.0,
+        feature_vector=np.array([-1.95, -2.02]),
+        model=_DummyModel(),
+        anchors=anchors,
+        anchor_sigma=1.2,
+        cv_mean_px=0.0,
+        use_calibration_match=False,
+    )
+    assert (cell_raw.row, cell_raw.col) == (1, 1)
+
+
+def test_build_calibration_anchors_infers_existing_rbf_profile() -> None:
+    import numpy as np
+    from calibration.calibrator import CalibrationProfile
+    from calibration.regression import FittedGazeModel, ModelMetrics
+
+    screen = _sample_screen()
+    pts = [(0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)]
+    x_rows, targets = [], []
+    for tid, (u, v) in enumerate(pts):
+        cx, cy = (u - 0.5) * 4.0, (v - 0.5) * 4.0
+        for _ in range(3):
+            x_rows.append([cx, cy])
+        targets.append({"target_id": tid, "u": u, "v": v, "cv_error_px": 95.0, "samples": 3})
+    x_fit = np.asarray(x_rows, dtype=np.float64)
+    a_sq = np.sum(x_fit * x_fit, axis=1, keepdims=True)
+    K = np.exp(-0.25 * np.maximum(a_sq + a_sq.T - 2.0 * (x_fit @ x_fit.T), 0.0))
+    tu = np.repeat([p[0] for p in pts], 3)
+    tv = np.repeat([p[1] for p in pts], 3)
+    coef_x = np.linalg.lstsq(K + 1e-4 * np.eye(len(x_fit)), tu - 0.5, rcond=None)[0]
+    coef_y = np.linalg.lstsq(K + 1e-4 * np.eye(len(x_fit)), tv - 0.5, rcond=None)[0]
+    model = FittedGazeModel(
+        model_name="rbf_kernel_ridge",
+        display_name="RBF",
+        feature_names=("f0", "f1"),
+        core_indices=(0, 1),
+        pose_indices=(),
+        poly_degree=1,
+        raw_mean=np.zeros(2),
+        raw_scale=np.ones(2),
+        raw_active_mask=np.ones(2),
+        design_mean=np.zeros(2),
+        design_scale=np.ones(2),
+        coef_x=coef_x,
+        intercept_x=0.5,
+        coef_y=coef_y,
+        intercept_y=0.5,
+        kernel_type="rbf",
+        gamma=0.25,
+        x_fit=x_fit,
+    )
+    prof = CalibrationProfile(
+        name="t",
+        created_at="",
+        backend_name="dummy",
+        grid_points=4,
+        total_samples=12,
+        rejected_samples={},
+        screen=screen,
+        model=model,
+        model_comparison=[
+            ModelMetrics("rbf_kernel_ridge", "RBF", 0.05, 20.0, 20.0, 40.0, 25.0, 95.0, 90.0, 150.0, 100.0, 10.0)
+        ],
+        per_target_errors=targets,
+    )
+    from overlay.grid_overlay import build_calibration_anchors
+
+    anchors, sigma_d, cv_mean = build_calibration_anchors(prof)
+    assert len(anchors) == 4
+    assert cv_mean == pytest.approx(95.0)
+    assert 0.85 <= sigma_d <= 2.4
+
+
 def test_grid_settings_roundtrip(tmp_path) -> None:
     path = tmp_path / "settings.json"
     s = AppSettings()
@@ -108,6 +285,9 @@ def test_grid_settings_roundtrip(tmp_path) -> None:
         show_cell_labels=True,
         grid_line_opacity=0.35,
         scan_full_cell=False,
+        switch_margin=0.18,
+        cell_switch_dwell_ms=280.0,
+        cursor_glide_ms=480.0,
     )
     s.save(path)
 
@@ -119,6 +299,9 @@ def test_grid_settings_roundtrip(tmp_path) -> None:
     assert loaded.grid.show_cell_labels is True
     assert loaded.grid.grid_line_opacity == pytest.approx(0.35)
     assert loaded.grid.scan_full_cell is False
+    assert loaded.grid.switch_margin == pytest.approx(0.18)
+    assert loaded.grid.cell_switch_dwell_ms == pytest.approx(280.0)
+    assert loaded.grid.cursor_glide_ms == pytest.approx(480.0)
 
 
 def test_grid_overlay_win32_styles() -> None:

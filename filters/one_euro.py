@@ -653,13 +653,20 @@ class GazeStabilizer:
                 self._pending_outlier = None
                 self._pending_outlier_count = 0
 
-        # Confidence-adaptive One Euro filter (used directly in continuous mode & for diagnostics).
+        # Confidence-adaptive One Euro filter (computed strictly ONCE per frame so dt &
+        # derivative velocity stay accurate in every tracking mode).
         conf = min(max(float(confidence), 0.0), 1.0)
         strength = min(max(float(self.settings.confidence_smoothing_strength), 0.0), 1.0)
         floor_factor = 1.0 - strength * 0.80
         conf_scale = floor_factor + (1.0 - floor_factor) * (conf ** 1.5)
         min_cutoff_eff = max(0.15, self.settings.min_cutoff * conf_scale)
         beta_eff = self.settings.beta * (0.45 + 0.55 * conf)
+
+        open_hand_mode = bool(getattr(self.settings, "open_hand_move_enabled", False))
+        if open_hand_mode and self._move_gesture_active:
+            # Calm, predictable steering while user holds an open hand (prevents whipping across cells).
+            min_cutoff_eff = max(min_cutoff_eff, max(0.55, self.settings.min_cutoff * 1.15))
+            beta_eff = max(beta_eff, max(0.004, self.settings.beta * 1.2))
 
         fx, fy, speed, eff_cutoff = self._filter.filter(
             cx,
@@ -678,21 +685,10 @@ class GazeStabilizer:
         self._current_opacity = 1.0
 
         # --- Open-Hand Move mode: follow eyes ONLY while full hand is open; else lock dead-still ---
-        if getattr(self.settings, "open_hand_move_enabled", False):
+        if open_hand_mode:
             if self._move_gesture_active:
-                # Track eyes smoothly with responsive One Euro settings while user actively steers.
                 self._move_recent_buf.append(clamped_in)
-                # Keep steering responsive across full screen while damping high-frequency noise.
-                steer_min_c = max(1.1, self.settings.min_cutoff * 2.0)
-                steer_beta = max(0.010, self.settings.beta * 2.5)
-                sx, sy, sspeed, scut = self._filter.filter(
-                    cx,
-                    cy,
-                    tf,
-                    min_cutoff_override=steer_min_c,
-                    beta_override=steer_beta,
-                )
-                out = self.screen.clamp_physical(sx, sy)
+                out = self.screen.clamp_physical(fx, fy)
                 self._last_output = out
                 self._anchor = out
                 self._is_locked = False
@@ -707,14 +703,14 @@ class GazeStabilizer:
                     valid=True,
                     is_frozen=False,
                     is_outlier=is_outlier,
-                    velocity_px_per_s=sspeed,
-                    effective_cutoff=scut,
+                    velocity_px_per_s=speed,
+                    effective_cutoff=eff_cutoff,
                     is_locked=False,
                     is_element_locked=False,
                     locked_duration_ms=0.0,
                 )
 
-            # 2 fingers NOT held up: ALWAYS hold exact anchor pixel (0.00 px shake forever!).
+            # Hand not open: ALWAYS hold exact anchor pixel (0.00 px shake forever!).
             self._is_locked = True
             if self._locked_since_ts is None:
                 self._locked_since_ts = tf

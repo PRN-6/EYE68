@@ -58,6 +58,7 @@ class CalibrationProfile:
     schema_version: int = PROFILE_SCHEMA_VERSION
     per_target_errors: list[dict[str, Any]] = field(default_factory=list)
     head_pose_spread: dict[str, Any] = field(default_factory=dict)
+    calibration_anchors: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def winner_metrics(self) -> ModelMetrics:
@@ -94,6 +95,7 @@ class CalibrationProfile:
             "model_comparison": [m.to_dict() for m in self.model_comparison],
             "per_target_errors": list(self.per_target_errors),
             "head_pose_spread": dict(self.head_pose_spread),
+            "calibration_anchors": list(self.calibration_anchors),
         }
 
     @classmethod
@@ -111,6 +113,7 @@ class CalibrationProfile:
             schema_version=int(data.get("schema_version", 1)),
             per_target_errors=list(data.get("per_target_errors", [])),
             head_pose_spread=dict(data.get("head_pose_spread", {})),
+            calibration_anchors=list(data.get("calibration_anchors", [])),
         )
 
 
@@ -475,17 +478,36 @@ class CalibrationSession:
             return
 
         per_target: list[dict[str, Any]] = []
+        anchors: list[dict[str, Any]] = []
         for tid, (u, v) in enumerate(self.all_targets):
             if tid in counts_by_id:
+                cv_err = round(float(comp.cv_per_target_px.get(tid, comp.winner_metrics.cv_mean_px)), 1)
                 per_target.append(
                     {
                         "target_id": int(tid),
                         "u": round(float(u), 4),
                         "v": round(float(v), 4),
-                        "cv_error_px": round(float(comp.cv_per_target_px.get(tid, comp.winner_metrics.cv_mean_px)), 1),
+                        "cv_error_px": cv_err,
                         "samples": int(counts_by_id[tid]),
                     }
                 )
+                t_mask = target_ids == tid
+                if np.any(t_mask):
+                    X_t = X[t_mask]
+                    D_t = comp.winner_model._build_design(X_t)
+                    pred_t = comp.winner_model.predict_norm_batch(X_t)
+                    anchors.append(
+                        {
+                            "target_id": int(tid),
+                            "u": round(float(u), 4),
+                            "v": round(float(v), 4),
+                            "cv_error_px": cv_err,
+                            "samples": int(counts_by_id[tid]),
+                            "centroid_design": [round(float(val), 5) for val in D_t.mean(axis=0)],
+                            "pred_u": round(float(pred_t[:, 0].mean()), 4),
+                            "pred_v": round(float(pred_t[:, 1].mean()), 4),
+                        }
+                    )
 
         # Measure head-pose spread across accepted samples to detect head-driven calibration.
         pose_spread: dict[str, Any] = {}
@@ -525,6 +547,7 @@ class CalibrationSession:
             model_comparison=comp.metrics,
             per_target_errors=per_target,
             head_pose_spread=pose_spread,
+            calibration_anchors=anchors,
         )
         self.state = CalibrationState.COMPLETE
         wm = comp.winner_metrics
