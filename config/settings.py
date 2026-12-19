@@ -1,0 +1,284 @@
+"""Typed settings, path helpers, and DPI-aware screen geometry utilities."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+
+def project_root() -> Path:
+    """Return the root directory of the EYE68 repository."""
+    return Path(__file__).resolve().parent.parent
+
+
+def default_data_dir() -> Path:
+    """Return the local directory used to store config, profiles, and reports."""
+    env_dir = os.environ.get("EYE68_DATA_DIR")
+    if env_dir:
+        return Path(env_dir)
+    return project_root() / "data"
+
+
+def default_model_path() -> Path:
+    """Return the default offline MediaPipe Face Landmarker model path."""
+    return project_root() / "models" / "face_landmarker.task"
+
+
+@dataclass(frozen=True)
+class ScreenInfo:
+    """Canonical representation of a display's logical and physical geometry.
+
+    Qt widgets operate in device-independent logical coordinates:
+        (logical_x, logical_y) .. (logical_x + logical_width, logical_y + logical_height)
+    Physical pixel coordinates are scaled by ``device_pixel_ratio``.
+    Normalized coordinates (u, v) lie in [0, 1] x [0, 1] across the display.
+    """
+
+    name: str = "Primary"
+    logical_x: int = 0
+    logical_y: int = 0
+    logical_width: int = 1536
+    logical_height: int = 864
+    device_pixel_ratio: float = 1.25
+    physical_width: int = 1920
+    physical_height: int = 1080
+
+    @classmethod
+    def from_physical(
+        cls,
+        physical_width: int,
+        physical_height: int,
+        device_pixel_ratio: float = 1.0,
+        name: str = "Primary",
+        logical_x: int = 0,
+        logical_y: int = 0,
+    ) -> "ScreenInfo":
+        dpr = max(0.5, float(device_pixel_ratio))
+        return cls(
+            name=name,
+            logical_x=int(logical_x),
+            logical_y=int(logical_y),
+            logical_width=max(1, int(round(physical_width / dpr))),
+            logical_height=max(1, int(round(physical_height / dpr))),
+            device_pixel_ratio=dpr,
+            physical_width=max(1, int(physical_width)),
+            physical_height=max(1, int(physical_height)),
+        )
+
+    @classmethod
+    def from_qscreen(cls, screen: Any) -> "ScreenInfo":
+        """Build ScreenInfo from a PySide6 QScreen instance."""
+        geom = screen.geometry()
+        dpr = float(screen.devicePixelRatio())
+        phys_w = int(round(geom.width() * dpr))
+        phys_h = int(round(geom.height() * dpr))
+        return cls(
+            name=screen.name() or "Primary",
+            logical_x=int(geom.x()),
+            logical_y=int(geom.y()),
+            logical_width=max(1, int(geom.width())),
+            logical_height=max(1, int(geom.height())),
+            device_pixel_ratio=dpr,
+            physical_width=max(1, phys_w),
+            physical_height=max(1, phys_h),
+        )
+
+    def norm_to_logical(self, u: float, v: float) -> tuple[float, float]:
+        return (
+            self.logical_x + u * self.logical_width,
+            self.logical_y + v * self.logical_height,
+        )
+
+    def logical_to_norm(self, x: float, y: float) -> tuple[float, float]:
+        return (
+            (x - self.logical_x) / max(1, self.logical_width),
+            (y - self.logical_y) / max(1, self.logical_height),
+        )
+
+    def norm_to_physical(self, u: float, v: float) -> tuple[float, float]:
+        return (u * self.physical_width, v * self.physical_height)
+
+    def physical_to_norm(self, px: float, py: float) -> tuple[float, float]:
+        return (px / max(1, self.physical_width), py / max(1, self.physical_height))
+
+    def physical_to_logical(self, px: float, py: float) -> tuple[float, float]:
+        u, v = self.physical_to_norm(px, py)
+        return self.norm_to_logical(u, v)
+
+    def logical_to_physical(self, lx: float, ly: float) -> tuple[float, float]:
+        u, v = self.logical_to_norm(lx, ly)
+        return self.norm_to_physical(u, v)
+
+    def clamp_physical(self, px: float, py: float) -> tuple[float, float]:
+        return (
+            min(max(px, 0.0), float(self.physical_width - 1)),
+            min(max(py, 0.0), float(self.physical_height - 1)),
+        )
+
+    def clamp_logical(self, lx: float, ly: float) -> tuple[float, float]:
+        min_x = float(self.logical_x)
+        min_y = float(self.logical_y)
+        max_x = float(self.logical_x + self.logical_width - 1)
+        max_y = float(self.logical_y + self.logical_height - 1)
+        return (min(max(lx, min_x), max_x), min(max(ly, min_y), max_y))
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ScreenInfo":
+        return _from_dict(cls, data)
+
+
+@dataclass
+class CameraSettings:
+    device_index: int | None = None
+    preferred_width: int = 1280
+    preferred_height: int = 720
+    preferred_fps: int = 30
+    backend: str = "auto"  # "auto" | "msmf" | "dshow" | "default"
+    mirror_preview: bool = True
+    reconnect_interval_sec: float = 1.5
+    max_consecutive_failures: int = 10
+    probe_max_indices: int = 5
+
+
+@dataclass
+class TrackingSettings:
+    model_path: str = field(default_factory=lambda: str(default_model_path()))
+    min_face_detection_confidence: float = 0.5
+    min_face_presence_confidence: float = 0.5
+    min_tracking_confidence: float = 0.5
+    blink_close_ear: float = 0.19
+    blink_open_ear: float = 0.23
+    blink_blendshape_close: float = 0.55
+    blink_blendshape_open: float = 0.35
+    blink_recovery_ms: float = 90.0
+    min_gaze_confidence: float = 0.22
+    max_head_yaw_deg: float = 38.0
+    max_head_pitch_deg: float = 30.0
+    use_pose_compensation: bool = True
+
+
+@dataclass
+class FilterSettings:
+    min_cutoff: float = 1.15
+    beta: float = 0.035
+    d_cutoff: float = 1.0
+    outlier_velocity_px_per_s: float = 7500.0
+    outlier_confirm_frames: int = 2
+    outlier_confirm_radius_px: float = 220.0
+    confidence_smoothing_strength: float = 0.65
+    freeze_on_blink: bool = True
+    lost_fade_delay_ms: float = 150.0
+    lost_fade_duration_ms: float = 350.0
+    fixation_deadzone_px: float = 0.0
+
+
+@dataclass
+class CalibrationSettings:
+    grid_points: int = 9  # 9, 16, or 25
+    margin_ratio: float = 0.06
+    settle_duration_ms: float = 480.0
+    sample_duration_ms: float = 950.0
+    min_samples_per_target: int = 10
+    target_samples_per_target: int = 28
+    max_head_speed_deg_per_s: float = 20.0
+    max_head_shift_per_s: float = 0.20
+    mad_outlier_sigma: float = 2.5
+    validation_fraction: float = 0.25
+    randomize_order: bool = False
+    active_profile_name: str = "default"
+
+
+@dataclass
+class OverlaySettings:
+    enabled: bool = True
+    color_hex: str = "#D4FF00"
+    radius_px: int = 15
+    outline_width_px: float = 2.4
+    center_dot_radius_px: float = 2.8
+    opacity: float = 0.92
+    glow_intensity: float = 0.65
+    glow_radius_px: int = 16
+
+
+@dataclass
+class DashboardSettings:
+    preview_fps: int = 25
+    show_mesh: bool = False
+    show_eye_landmarks: bool = True
+    show_iris_landmarks: bool = True
+    show_head_pose_axes: bool = True
+    show_gaze_vector: bool = True
+
+
+@dataclass
+class AppSettings:
+    camera: CameraSettings = field(default_factory=CameraSettings)
+    tracking: TrackingSettings = field(default_factory=TrackingSettings)
+    filter: FilterSettings = field(default_factory=FilterSettings)
+    calibration: CalibrationSettings = field(default_factory=CalibrationSettings)
+    overlay: OverlaySettings = field(default_factory=OverlaySettings)
+    dashboard: DashboardSettings = field(default_factory=DashboardSettings)
+
+    @property
+    def data_dir(self) -> Path:
+        return default_data_dir()
+
+    @property
+    def profiles_dir(self) -> Path:
+        return self.data_dir / "profiles"
+
+    @property
+    def reports_dir(self) -> Path:
+        return self.data_dir / "reports"
+
+    @property
+    def settings_path(self) -> Path:
+        return self.data_dir / "settings.json"
+
+    def ensure_dirs(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.profiles_dir.mkdir(parents=True, exist_ok=True)
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    def save(self, path: Path | None = None) -> Path:
+        target = path or self.settings_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+        tmp.replace(target)
+        return target
+
+    @classmethod
+    def load(cls, path: Path | None = None) -> "AppSettings":
+        target = path or (default_data_dir() / "settings.json")
+        if not target.exists():
+            return cls()
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return cls()
+        return cls(
+            camera=_from_dict(CameraSettings, raw.get("camera", {})),
+            tracking=_from_dict(TrackingSettings, raw.get("tracking", {})),
+            filter=_from_dict(FilterSettings, raw.get("filter", {})),
+            calibration=_from_dict(CalibrationSettings, raw.get("calibration", {})),
+            overlay=_from_dict(OverlaySettings, raw.get("overlay", {})),
+            dashboard=_from_dict(DashboardSettings, raw.get("dashboard", {})),
+        )
+
+
+def _from_dict(cls: type, data: Any) -> Any:
+    if not isinstance(data, dict):
+        return cls()
+    valid = {f.name for f in fields(cls)}
+    filtered = {k: v for k, v in data.items() if k in valid}
+    return cls(**filtered)

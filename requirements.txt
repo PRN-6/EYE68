@@ -1,0 +1,10 @@
+# EYE68 Phase 1 runtime dependencies (Python 3.10 - 3.12 on Windows 11)
+numpy>=1.26,<3.0
+opencv-python>=4.9,<6.0
+mediapipe>=0.10.20,<2.0
+scikit-learn>=1.4,<2.0
+scipy>=1.12,<2.0
+PySide6>=6.7,<7.0
+pywin32>=306; sys_platform == "win32"
+psutil>=5.9,<8.0
+pytest>=8.0,<10.0
