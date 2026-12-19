@@ -24,8 +24,8 @@
         <a href="contributing.html">Contribute</a>
       </nav>
       <div class="nav-utils">
-        <button class="px-toggle on" type="button" data-toggle-fx>FX: ON</button>
-        <button class="px-toggle on" type="button" data-toggle-crt>CRT: ON</button>
+        <button class="px-toggle on" type="button" data-toggle-fx>ASCII FX: ON</button>
+        <button class="px-toggle on" type="button" data-toggle-crt>GLOW: ON</button>
       </div>
     </div>
   </header>
@@ -39,23 +39,17 @@
           <span class="px-badge green">59/59 TESTS PASS</span>
           <span class="px-badge">v0.1.0</span>
         </div>
-        <pre class="ascii-banner" aria-hidden="true">
-███████╗██╗   ██╗███████╗ ██████╗  █████╗
-██╔════╝╚██╗ ██╔╝██╔════╝██╔════╝ ██╔══██╗
-█████╗   ╚████╔╝ █████╗  ███████╗  █████╔╝
-██╔══╝    ╚██╔╝  ██╔══╝  ██╔═══██╗██╔══██╗
-███████╗   ██║   ███████╗╚██████╔╝╚█████╔╝
-╚══════╝   ╚═╝   ╚══════╝ ╚═════╝  ╚════╝</pre>
-        <h1>LOOK. LOCK. PINCH. CLICK.<span class="blink">_</span></h1>
+        <span class="eyebrow">EYE68 · v0.1.0 · OFFLINE ASSISTIVE CURSOR</span>
+        <h1>Look. Lock.<br /><span class="grad">Pinch. Click.</span><span class="blink">_</span></h1>
         <p class="lead">
-          An offline Windows desktop app that turns an ordinary laptop webcam into a rock-steady
+          A refined, 100% offline Windows desktop app that turns any laptop webcam into a rock-steady
           <strong>#D4FF00 virtual cursor</strong> — with calibration-matched <strong>invisible 4×4 Grid Snap</strong>,
-          batched UI Automation numbering, and opt-in hand-gesture clicking.
+          batched UI Automation numbering, and calm pose-based hand clicks.
         </p>
         <div class="cta-row">
-          <a class="btn primary" href="guide.html">▶ GET STARTED</a>
-          <a class="btn secondary" href="https://github.com/PRN-6/EYE" target="_blank" rel="noopener">★ GITHUB REPO</a>
-          <a class="btn" href="contributing.html">+ CONTRIBUTE</a>
+          <a class="btn primary" href="guide.html">Get started →</a>
+          <a class="btn" href="https://github.com/PRN-6/EYE" target="_blank" rel="noopener">GitHub Repo</a>
+          <a class="btn secondary" href="contributing.html">Contribute</a>
         </div>
         <div class="code-block">
           <pre>git clone https://github.com/PRN-6/EYE.git
@@ -86,26 +80,27 @@ run-dev.bat</pre>
 
     <section class="stats-grid reveal">
       <div class="stat-box">
-        <div class="stat-val">30.02</div>
+        <div class="stat-val">30.02<span> fps</span></div>
         <div class="stat-lbl">Proc FPS @ 720p MSMF*</div>
       </div>
       <div class="stat-box">
-        <div class="stat-val">14.6 ms</div>
+        <div class="stat-val">14.6<span> ms</span></div>
         <div class="stat-lbl">Mean Latency @ 720p*</div>
       </div>
       <div class="stat-box">
-        <div class="stat-val">89.6%</div>
+        <div class="stat-val">89.6<span>%</span></div>
         <div class="stat-lbl">4×4 Held-Out Cell Hit**</div>
       </div>
       <div class="stat-box">
-        <div class="stat-val">59/59</div>
+        <div class="stat-val">59<span>/59</span></div>
         <div class="stat-lbl">Pytest + Safety Audit</div>
       </div>
     </section>
 
     <section class="section reveal">
-      <h2>Live Demo :: Invisible 4×4 Grid Snap Simulator</h2>
-      <p style="color:var(--muted);margin-top:-6px;">
+      <span class="eyebrow">Interactive Preview</span>
+      <h2>Invisible 4×4 Grid Snap Simulator</h2>
+      <p class="section-sub">
         Roam your cursor inside the box below. Just like EYE68's <strong>default setup</strong>, the grid and outer
         circle stay <strong>hidden</strong> while the virtual cursor glides smoothly between invisible cell centers and
         numbers <strong>only</strong> the items inside the active cell. Click inside (or press <strong>PINCH STEP</strong>)
@@ -142,55 +137,56 @@ run-dev.bat</pre>
     </section>
 
     <section class="section reveal">
-      <h2>Explore Every Subsystem</h2>
+      <span class="eyebrow">Documentation</span>
+      <h2>Explore every subsystem</h2>
       <div class="cards-3">
         <article class="px-card">
-          <h3>01 // FEATURES &amp; GESTURES</h3>
-          <p style="color:var(--muted);font-size:13px;">
+          <h3>Features &amp; Gestures</h3>
+          <p style="color:var(--muted);font-size:13.5px;">
             Hybrid MobileOne-S0 + iris gaze tracking, Jump-and-Park stabilization, invisible 4×4 Grid Snap,
             batched UIA numbering, and hold-debounced hand gestures.
           </p>
-          <a href="features.html">OPEN FEATURES ▸</a>
+          <a class="card-link" href="features.html">Explore features →</a>
         </article>
         <article class="px-card">
-          <h3>02 // ARCHITECTURE &amp; MATH</h3>
-          <p style="color:var(--muted);font-size:13px;">
+          <h3>Architecture &amp; Math</h3>
+          <p style="color:var(--muted);font-size:13.5px;">
             ASCII data-flow pipeline, thread isolation, regression model comparison, calibration anchor matching,
             ADRs 001–019, and honest hardware limits.
           </p>
-          <a href="architecture.html">OPEN ARCHITECTURE ▸</a>
+          <a class="card-link" href="architecture.html">Read architecture →</a>
         </article>
         <article class="px-card">
-          <h3>03 // SETUP &amp; BENCHMARKS</h3>
-          <p style="color:var(--muted);font-size:13px;">
+          <h3>Setup &amp; Benchmarks</h3>
+          <p style="color:var(--muted);font-size:13.5px;">
             Windows setup scripts, CLI flags, calibration tips, baseline FPS/latency bars, Nuitka/PyInstaller
             + Inno Setup packaging, and roadmap.
           </p>
-          <a href="guide.html">OPEN GUIDE ▸</a>
+          <a class="card-link" href="guide.html">Open guide →</a>
         </article>
         <article class="px-card">
-          <h3>04 // UPDATES &amp; CHANGELOG</h3>
-          <p style="color:var(--muted);font-size:13px;">
-            Commit-by-commit pixel timeline covering invisible Grid Snap, strict cell ownership, calibration
+          <h3>Updates &amp; Changelog</h3>
+          <p style="color:var(--muted);font-size:13.5px;">
+            Commit-by-commit timeline covering invisible Grid Snap, strict cell ownership, calibration
             anchors, 1-/2-finger clicks, and Phase 1 milestones.
           </p>
-          <a href="changelog.html">OPEN CHANGELOG ▸</a>
+          <a class="card-link" href="changelog.html">View changelog →</a>
         </article>
         <article class="px-card highlight">
-          <h3>05 // CONTRIBUTE</h3>
-          <p style="color:var(--muted);font-size:13px;">
+          <h3>Contribute</h3>
+          <p style="color:var(--muted);font-size:13.5px;">
             Fork, test with <code>pytest</code>, obey OS input safety isolation, document updates in
             <code>CHANGELOG.md</code> &amp; <code>docs/UPDATES.md</code>, and ship PRs.
           </p>
-          <a href="contributing.html">START CONTRIBUTING ▸</a>
+          <a class="card-link" href="contributing.html">Start contributing →</a>
         </article>
         <article class="px-card safe">
-          <h3>06 // SAFETY ISOLATION</h3>
-          <p style="color:var(--muted);font-size:13px;">
+          <h3>Safety Isolation</h3>
+          <p style="color:var(--muted);font-size:13.5px;">
             Tracking, overlays, calibration, and desktop modules never touch the OS mouse. Only
             <code>interaction/click_executor.py</code> dispatches opt-in <code>SendInput</code> clicks.
           </p>
-          <a href="https://github.com/PRN-6/EYE/blob/main/tests/test_overlay_and_safety.py" target="_blank" rel="noopener">VIEW AUDIT TEST ▸</a>
+          <a class="card-link" href="https://github.com/PRN-6/EYE/blob/main/tests/test_overlay_and_safety.py" target="_blank" rel="noopener">View audit test →</a>
         </article>
       </div>
     </section>

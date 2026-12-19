@@ -57,11 +57,11 @@ def test_startup_disabled_by_default_and_hkcu_roundtrip() -> None:
     if sys.platform == "win32":
         test_key = "EYE68_TestStartupEntry"
         try:
-            ok_on, _ = set_startup_enabled(True, value_name=test_key)
-            assert ok_on
+            ok_on, msg_on = set_startup_enabled(True, value_name=test_key)
+            assert ok_on, msg_on
             assert get_startup_enabled(value_name=test_key) is True
-            ok_off, _ = set_startup_enabled(False, value_name=test_key)
-            assert ok_off
+            ok_off, msg_off = set_startup_enabled(False, value_name=test_key)
+            assert ok_off, msg_off
             assert get_startup_enabled(value_name=test_key) is False
         finally:
             set_startup_enabled(False, value_name=test_key)

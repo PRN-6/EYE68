@@ -49,7 +49,7 @@ def set_startup_enabled(enabled: bool, value_name: str = _VALUE_NAME) -> tuple[b
     import winreg
 
     try:
-        with winreg.OpenKey(
+        with winreg.CreateKeyEx(
             winreg.HKEY_CURRENT_USER,
             _RUN_KEY_PATH,
             0,

@@ -26,19 +26,19 @@
   };
 
   let fxEnabled = store.get("eye68_fx", !reducedMotion);
-  let crtEnabled = store.get("eye68_crt", true);
+  let glowEnabled = store.get("eye68_glow", true);
 
   function applyModes() {
-    document.body.classList.toggle("crt-on", crtEnabled);
+    document.body.classList.toggle("grid-glow-off", !glowEnabled);
     const fxBtn = document.querySelector("[data-toggle-fx]");
-    const crtBtn = document.querySelector("[data-toggle-crt]");
+    const glowBtn = document.querySelector("[data-toggle-crt]");
     if (fxBtn) {
-      fxBtn.textContent = fxEnabled ? "FX: ON" : "FX: OFF";
+      fxBtn.textContent = fxEnabled ? "ASCII FX: ON" : "ASCII FX: OFF";
       fxBtn.classList.toggle("on", fxEnabled);
     }
-    if (crtBtn) {
-      crtBtn.textContent = crtEnabled ? "CRT: ON" : "CRT: OFF";
-      crtBtn.classList.toggle("on", crtEnabled);
+    if (glowBtn) {
+      glowBtn.textContent = glowEnabled ? "GLOW: ON" : "GLOW: OFF";
+      glowBtn.classList.toggle("on", glowEnabled);
     }
     const ring = document.getElementById("pixel-cursor-ring");
     if (ring && (!fxEnabled || isTouch)) ring.style.opacity = "0";
@@ -80,8 +80,8 @@
     });
     document.querySelectorAll("[data-toggle-crt]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        crtEnabled = !crtEnabled;
-        store.set("eye68_crt", crtEnabled);
+        glowEnabled = !glowEnabled;
+        store.set("eye68_glow", glowEnabled);
         applyModes();
       });
     });
@@ -241,7 +241,7 @@
       }
 
       if (fxEnabled && particles.length > 0) {
-        ctx.font = "bold 11px 'JetBrains Mono', monospace";
+        ctx.font = "500 10.5px 'JetBrains Mono', monospace";
         for (let i = particles.length - 1; i >= 0; i--) {
           const p = particles[i];
           p.x += p.vx;
@@ -251,7 +251,7 @@
             particles.splice(i, 1);
             continue;
           }
-          ctx.globalAlpha = Math.max(0, p.life * 0.72);
+          ctx.globalAlpha = Math.max(0, p.life * 0.42);
           ctx.fillStyle = p.color;
           ctx.fillText(p.ch, p.x, p.y);
         }

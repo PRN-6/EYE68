@@ -396,7 +396,7 @@ def test_grid_overlay_win32_styles() -> None:
         ov.update_state(5, 0.72, circle_phys=(720.0, 405.0, 140.0), is_steering=True)
         app.processEvents()
         assert ov.isVisible()
-        if sys.platform == "win32":
+        if sys.platform == "win32" and app.platformName() == "windows":
             import win32con
             from overlay.virtual_cursor import get_win32_ex_style
 
