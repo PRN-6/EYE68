@@ -27,6 +27,8 @@ hiddenimports = [
     "sklearn.utils._sorting",
     "sklearn.utils._vector_sentinel",
     "sklearn.linear_model._ridge",
+    "sklearn.kernel_ridge",
+    "sklearn.metrics.pairwise",
     "sklearn.model_selection._split",
     "sklearn.preprocessing._polynomial",
 ]

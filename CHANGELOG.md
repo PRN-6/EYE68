@@ -6,9 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-19 (Pre-release)
+
 ### Added
 
-- **Invisible-by-Default Grid Snap & Overlay Visibility Toggle (working tree)**:
+- **Invisible-by-Default Grid Snap & Overlay Visibility Toggle**:
   - `config/settings.py`: added `GridSettings.show_grid_overlay=False`; flipped defaults `GridSettings.enabled` `False → True` and `InteractionSettings.show_circle` `True → False`.
   - `desktop/tray.py`, `ui/dashboard.py`, `main.py`: added independent **Show Grid Overlay** tray/UI toggle (`_on_grid_visibility_toggled()`), renamed button to `4×4 Grid Snap`, and added `24 px` dead-zone + `140 ms` smooth glide when Grid Snap is OFF.
   - `tests/test_grid_mode.py`: added `test_grid_visibility_toggle_hides_overlay_without_disabling_cells()` (`14` grid tests; suite now totals **`59 passed`**).

@@ -120,7 +120,7 @@ if defined ISCC (
     echo.
     echo Installer ready: dist\EYE68-Setup-x64.exe
 ) else (
-    echo WARNING: Inno Setup (ISCC.exe) not found. Install Inno Setup 6 to build dist\EYE68-Setup-x64.exe.
+    echo WARNING: Inno Setup ISCC.exe not found. Install Inno Setup 6 to build dist\EYE68-Setup-x64.exe.
 )
 
 echo Build pipeline finished (%BUILDER_USED%).

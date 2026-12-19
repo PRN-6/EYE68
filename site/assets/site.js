@@ -476,5 +476,34 @@
       requestAnimationFrame(simLoop);
       updateSimButtons();
     }
+
+    // Resolve the newest GitHub Release (including pre-releases) so download links never 404
+    // on /releases/latest and always point straight to EYE68-Setup-x64.exe when published.
+    const releaseLinks = document.querySelectorAll("[data-latest-release]");
+    if (releaseLinks.length > 0 && typeof window.fetch === "function") {
+      fetch("https://api.github.com/repos/PRN-6/EYE/releases?per_page=1", {
+        headers: { Accept: "application/vnd.github+json" },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((releases) => {
+          if (!Array.isArray(releases) || releases.length === 0) return;
+          const rel = releases[0];
+          const assets = Array.isArray(rel.assets) ? rel.assets : [];
+          const exe = assets.find((a) => /EYE68-Setup-x64\.exe$/i.test(a.name || ""));
+          const url = (exe && exe.browser_download_url) || rel.html_url;
+          const tag = rel.tag_name || "";
+          if (!url) return;
+          releaseLinks.forEach((el) => {
+            el.setAttribute("href", url);
+            const mode = el.getAttribute("data-release-label");
+            if (tag && mode === "hero") el.textContent = `↓ Download ${tag}`;
+            else if (tag && mode === "guide") el.textContent = `↓ Download EYE68-Setup-x64.exe (${tag})`;
+            else if (tag && mode === "nav") el.textContent = `↓ ${tag}`;
+          });
+        })
+        .catch(() => {
+          /* Keep safe fallback href pointing to https://github.com/PRN-6/EYE/releases */
+        });
+    }
   });
 })();
