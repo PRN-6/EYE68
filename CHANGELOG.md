@@ -6,46 +6,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-- No unreleased changes recorded yet after commit `ba03e12`.
+### Added
+
+- **Grid Mode & Interaction Refinements (`a3e87e1`)**:
+  - `overlay/grid_overlay.py`: optional click-through `R×C` grid overlay (default `4×4`) selecting the cell with highest vectorized circle-rectangle overlap area (with switch-margin hysteresis) and drawing enclosing/live steering circles.
+  - `config/settings.py`: `GridSettings` (`enabled=False`, `scan_full_cell=True`), `FilterSettings.open_hand_move_enabled`, `InteractionSettings.open_hand_*`, `pinch_repeat_hold_ms=0.0`, and `post_pinch_click_guard_ms=550.0`.
+  - `desktop/tray.py`: checkable **4×4 Grid Mode** tray action.
+  - `tests/test_grid_mode.py` (7 tests) plus expanded `tests/test_interaction.py` (8) and `tests/test_one_euro.py` (9) — suite now totals **`52 passed`**.
+- **Hybrid Neural Gaze Tracking, Calibration & Jump-and-Park (`ac6a68b`)**:
+  - `models/mobileone_s0_gaze.onnx` (`4.97 MB`, MIT) and `MobileOneGazeHybridBackend` (`mobileone_hybrid_v1`, 19 features on `CPUExecutionProvider`) with automatic fallback to `iris_landmark_v1` (upgraded to 15 features with MediaPipe `eyeLook*` blendshapes).
+  - Bounded Timm & Barth sub-pixel pupil center refinement (`_refine_iris_center_subpixel`) in `tracking/eye_tracker.py`.
+  - `rbf_kernel_ridge` (`KernelRidge`), `ridge_gaze_only`, and `apply_drift_correction()` in `calibration/regression.py`.
+  - 4-point `DriftCalibrationSession`, head-drift guidance (`head_drift_warn_deg=7.0`), and `CalibrationResultDialog` error heatmap in `calibration/calibrator.py`.
+  - Zero-shake **Jump-and-Park** stabilization (7-frame rolling median + `160 ms` cubic ease-out glide) in `filters/one_euro.py`.
+  - Updated `THIRD_PARTY_NOTICES.txt` with MobileOne-S0 Gaze360 ONNX (#12) and `uiautomation`/`comtypes` (#13).
+- **Phase 2 Interaction & Reorganized Docs (`a14c981`)**:
+  - `tracking/hand_tracker.py` (`HandTrackerWorker`), `interaction/` (`element_detector.py`, `gesture_controller.py`, `click_executor.py`), `overlay/discovery_overlay.py`, and `tests/test_interaction.py`.
+  - `_ensure_mediapipe_drawing_stub()` in `tracking/face_tracker.py`, explicit `libmediapipe.dll` bundling in `build.bat`, `uiautomation`/`comtypes` in `requirements.txt`, tray click toggle, and reorganized `docs/` subfolders (`architecture/`, `guides/`, `reference/`).
+
+### Changed
+
+- `interaction/element_detector.py` (`a3e87e1`): upgraded to single cross-process batched `FindAllBuildCache` per window (up to 3 windows), optional `clip_rect` full-cell scanning, wrapper pruning, reading-order numbering, and `max_detected_elements` `12 → 60`.
+- `overlay/discovery_overlay.py` (`a3e87e1`): non-overlapping numbered badge placement for dense element sets.
+- `interaction/gesture_controller.py` (`a3e87e1`): added open-hand unlock/steer gate (fist locks) and `550 ms` post-pinch click guard on both press and release; retuned pinch thresholds (`0.37 / 0.45`, `260 ms` cooldown).
+- `filters/one_euro.py` (`a3e87e1`): added `hold_ring_anchor()` and `release_ring_hold()`.
+- `config/settings.py` (`ac6a68b`): default calibration grid `9 → 16`, `fixation_lock_radius_px` `95 → 120`, `fixation_break_ms` `140 → 200`, `fixation_settle_radius_px` `42 → 55`.
+- `tests/test_overlay_and_safety.py` (`a14c981`): updated static safety audit to allow-list only `interaction/click_executor.py`.
+- `installer.iss` (`a14c981`): shortcut icons point to embedded icon in `EYE68.exe`.
+- `.gitignore` (`a14c981`): ignores `models/*.task`, `.build_tmp/`, `data/`, `dist/`, and `build/`.
+- `docs/` (reorganization): removed duplicate flat markdown files; all docs live cleanly under `docs/architecture/`, `docs/guides/`, and `docs/reference/` with `docs/README.md`, `docs/UPDATES.md`, and new `docs/reference/GRID_MODE.md`.
 
 ## [0.1.0] - 2026-12-19
 
 ### Added
 
-- **Windows Desktop Integration (`ba03e12`)**:
-  - `desktop/single_instance.py`: Win32 named mutex (`Local\EYE68_SingleInstance_Mutex`) and `QLocalServer` IPC focus wake.
-  - `desktop/tray.py`: native Windows system tray icon and menu with live status/FPS tooltips.
-  - `desktop/hotkey.py`: global emergency stop hotkey (`RegisterHotKey` + `QAbstractNativeEventFilter`, default `Ctrl+Alt+Shift+E`).
-  - `desktop/startup.py`: opt-in per-user Windows startup entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, disabled by default, passes `--minimized`).
-  - Multi-monitor target selection, `QScreen` hot-plug/geometry tracking, and negative-origin DPI mapping.
-  - `main.py` CLI options (`--minimized`, `--self-test`, `--self-test-out`) and rotating file logging (`%LOCALAPPDATA%\EYE68\logs\eye68.log`).
-  - `tests/test_desktop_integration.py` (7 tests; suite now totals `30 passed`).
-- **Packaging, Installer & Release CI (`ba03e12`)**:
-  - `assets/make_icon.py`, `assets/eye68.png`, `assets/eye68.ico`.
-  - `packaging/eye68.spec` (PyInstaller fallback), `packaging/version_info.txt`.
-  - `setup.bat`, `run-dev.bat`, `build.bat` (Nuitka standalone + `--self-test` + PyInstaller fallback), and `installer.iss` (non-admin per-user `EYE68-Setup-x64.exe`).
-  - `.github/workflows/windows-release.yml` for tag/manual Windows installer builds.
-  - Added `onnxruntime>=1.18,<2.0` and `pillow>=10.0,<13.0` to `requirements.txt`.
-- **Paths & Third-Party Notices (`b7705d7`)**:
-  - `config/paths.py`: unified asset resolution across source, Nuitka, and PyInstaller builds; writable data moved to `%LOCALAPPDATA%\EYE68` (`EYE68_DATA_DIR` override).
-  - `THIRD_PARTY_NOTICES.txt`: licenses and attributions for bundled open-source components and models.
-- **Docs & Repository Governance (`281791e`)**:
-  - `docs/` suite (`README.md`, `UPDATES.md`, `ARCHITECTURE.md`, `CALIBRATION_AND_MATH.md`, `DEVELOPMENT.md`, `DECISIONS.md`, `LIMITATIONS_AND_ROADMAP.md`).
-  - `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `.gitignore`, `.gitattributes`, `.github/workflows/ci.yml`, PR template, and issue templates.
-- **Overlay, Dashboard, Pipeline & Tests (`31b6124`)**:
-  - `tracking/pipeline.py`, `overlay/virtual_cursor.py` (`#D4FF00` click-through Win32 overlay), `ui/dashboard.py`, `main.py`, `benchmark.py`, `setup_windows.ps1`, and initial 5 pytest modules including the static Phase 1 cursor-safety audit.
-- **Tracking & Calibration (`b25d279`)**:
-  - `tracking/face_tracker.py`, `tracking/head_pose.py`, `tracking/eye_tracker.py`, `tracking/gaze_estimator.py` (`GazeBackend` ABC + `iris_landmark_v1`).
-  - `calibration/regression.py` (Polynomial vs Ridge vs Poly-Ridge with held-out & target-grouped CV, JSON-only serialization), `calibration/calibrator.py` (9/16/25-pt calibration + MAD pruning + fullscreen UI), and `calibration/accuracy_test.py`.
-- **Scaffold (`b24d358`)**:
-  - `pyproject.toml`, `requirements.txt`, bundled offline `models/face_landmarker.task`, `config/settings.py`, `camera/capture.py`, and `filters/one_euro.py`.
+- **Windows Desktop Integration, Packaging & Release CI (`ba03e12`, `b7705d7`)**:
+  - `config/paths.py` (dev/Nuitka/PyInstaller resolution & `%LOCALAPPDATA%\EYE68`), `THIRD_PARTY_NOTICES.txt`, `desktop/` (`single_instance.py`, `tray.py`, `hotkey.py`, `startup.py`), `assets/` icon generator, `packaging/`, `setup.bat`, `run-dev.bat`, `build.bat`, `installer.iss`, `.github/workflows/windows-release.yml`, and `tests/test_desktop_integration.py`.
+- **Core Gaze Tracking, Calibration, Overlay & Dashboard (`b24d358`, `b25d279`, `31b6124`, `281791e`)**:
+  - `camera/capture.py` (threaded MSMF-preferred capture, `_acquire_capture()`, latest-frame mailbox), `tracking/` (`face_tracker.py`, `head_pose.py`, `eye_tracker.py`, `gaze_estimator.py`, `pipeline.py`), `calibration/` (`regression.py`, `calibrator.py`, `accuracy_test.py`), `filters/one_euro.py`, `overlay/virtual_cursor.py`, `ui/dashboard.py`, `main.py`, `benchmark.py`, `setup_windows.ps1`, initial docs, and GitHub templates/CI.
 
 ### Changed
 
-- `LICENSE` (`b7705d7`): changed from MIT template to All Rights Reserved notice referencing `THIRD_PARTY_NOTICES.txt` for third-party open-source components.
-- `config/settings.py` (`ba03e12`): added `APP_VERSION`, `DesktopSettings`, `logs_dir`, and dynamic `TrackingSettings.resolved_model_path()` (`model_path=""` default).
-- `config/settings.py` (`31b6124`): retuned `FilterSettings` defaults (`min_cutoff`: `1.15` → `0.85`, `beta`: `0.035` → `0.005`) for physical-pixel coordinates.
-- `ui/dashboard.py` (`ba03e12`): added **Windows Desktop Integration** controls, app icon, versioned title, and minimize-to-tray close behavior.
-- `tracking/face_tracker.py` & `benchmark.py` (`ba03e12`): resolve model paths dynamically via `settings.resolved_model_path()`.
-- `camera/capture.py` (`281791e`): replaced `_choose_device_index()` with `_acquire_capture()` to avoid closing and reopening the webcam during startup/reconnect.
-- `calibration/calibrator.py` (`31b6124`): reordered sample rejection checks so blinking, occlusion, and low-confidence frames classify accurately before generic `not features.is_valid`.
+- `LICENSE` (`b7705d7`): changed from MIT template to All Rights Reserved notice referencing `THIRD_PARTY_NOTICES.txt`.

@@ -1,17 +1,17 @@
 # Calibration, Gaze Geometry & Stabilization Math
 
-Exact landmark indices, sign conventions, regression models, and filtering formulas used by EYE68.
+Exact landmark indices, sub-pixel refinement, hybrid neural gaze features, regression models, drift correction, and Jump-and-Park stabilization formulas.
 
 ## 1. Verified MediaPipe Eye & Iris Landmarks
 
 Verified against `mediapipe.tasks.python.vision.FaceLandmarksConnections` on unflipped frames:
 
-| Anatomical Eye | Frame Position (unflipped) | Corners (outer, inner) | Iris Center | Iris Rim | Vertical Lid Pairs (EAR) | Blendshape |
+| Anatomical Eye | Frame Position (unflipped) | Corners (outer, inner) | Iris Center | Iris Rim | Vertical Lid Pairs (EAR) | Blendshapes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Subject **RIGHT** | Image-left | `33`, `133` | `468` | `[469, 470, 471, 472]` | `(159, 145), (158, 153), (160, 144)` | `eyeBlinkRight` |
-| Subject **LEFT** | Image-right | `263`, `362` | `473` | `[474, 475, 476, 477]` | `(386, 374), (385, 380), (387, 373)` | `eyeBlinkLeft` |
+| Subject **RIGHT** | Image-left | `33`, `133` | `468` | `[469, 470, 471, 472]` | `(159, 145), (158, 153), (160, 144)` | `eyeBlinkRight`, `eyeLook*Right` |
+| Subject **LEFT** | Image-right | `263`, `362` | `473` | `[474, 475, 476, 477]` | `(386, 374), (385, 380), (387, 373)` | `eyeBlinkLeft`, `eyeLook*Left` |
 
-## 2. Local Eye-Corner Orthonormal Basis
+## 2. Local Eye-Corner Basis & Sub-Pixel Pupil Refinement
 
 For roll-invariant iris coordinates in pixel space:
 
@@ -19,6 +19,7 @@ For roll-invariant iris coordinates in pixel space:
 - `e_y = (-e_x.y, e_x.x)` oriented downward (`e_y.y >= 0`)
 - `eye_origin = (p_left + p_right) / 2`
 - `iris_center = 0.58 * center_lm + 0.42 * mean(rim_lms)`
+- When `use_subpixel_pupil_refinement=True` and the eye is open, `_refine_iris_center_subpixel()` runs a bounded **Timm & Barth** gradient-dot-product refinement on the full-resolution eye ROI.
 
 Screen-facing offsets (`+u` right, `+v` down):
 
@@ -26,6 +27,7 @@ Screen-facing offsets (`+u` right, `+v` down):
 - `v_corner = dot(iris_center - eye_origin, e_y) / eye_width`
 - `v_lid = dot(iris_center - lid_center, e_y) / max(lid_height, 0.14 * eye_width)`
 - `u_head3d, v_head3d`: de-rotated into head-canonical 3D space via `R^T` when MediaPipe returns a 4×4 transformation matrix.
+- `bs_look_x`, `bs_look_y`, `bs_look_up`, `bs_look_down`: fused MediaPipe CNN `eyeLook*` blendshapes (zero extra model cost).
 
 ## 3. Head Pose Sign Conventions
 
@@ -43,44 +45,57 @@ Both MediaPipe matrix decomposition and the 6-point `cv2.solvePnP` fallback (`[1
 - **Occlusion checks:** eye width bounds, `iris_diameter / eye_width ∈ [0.16, 0.62]`, iris offset range, rim circularity `≥ 0.42`, center-vs-rim agreement `≤ 0.35`.
 - **Confidence-weighted fusion:** weights each eye by `confidence * (w_eye / max(w_L, w_R))^2`, favoring the front-facing eye during head turns, and tapers smoothly to `0` at extreme yaw/pitch.
 
-## 5. Gaze Feature Vector (`iris_landmark_v1`)
+## 5. Gaze Backends & Feature Vectors (`tracking/gaze_estimator.py`)
 
-`(u_iris, v_corner, v_lid, u_head3d, v_head3d, yaw_rad, pitch_rad, roll_rad, head_cx, head_cy, head_scale)`
+`TrackingSettings.gaze_backend = "auto"` selects `mobileone_hybrid_v1` whenever `models/mobileone_s0_gaze.onnx` and `onnxruntime` are available, else falls back cleanly to `iris_landmark_v1`:
 
-## 6. Calibration & Outlier Pruning
+| Backend | Vector Dim | Ordered Features |
+| --- | ---: | --- |
+| `iris_landmark_v1` | `15` | `u_iris, v_corner, v_lid, u_head3d, v_head3d, bs_look_x, bs_look_y, bs_look_up, bs_look_down, yaw_rad, pitch_rad, roll_rad, head_cx, head_cy, head_scale` |
+| `mobileone_hybrid_v1` | `19` | `nn_gx, nn_gy, nn_yaw, nn_pitch` + all 15 features above |
 
-- Grids: `9` (`3×3`), `16` (`4×4`), `25` (`5×5`), serpentine order (optional randomization), `margin_ratio = 0.06`.
+`MobileOneGazeHybridBackend` crops a padded, mirrored face ROI (`_crop_face_for_nn`), runs **MobileOne-S0 Gaze360 ONNX** on `CPUExecutionProvider`, and decodes Gaze360 angle bins via softmax expectation (`_decode_gaze360_bins`).
+
+## 6. Calibration, Heatmap & 4-Point Drift Fix
+
+- Default grid: **`16` (`4×4`)** (supports `4` drift fix, `9`, `16`, `25`), serpentine order (optional randomization), `margin_ratio = 0.06`.
 - Per target: `settle_duration_ms = 480 ms` → `sample_duration_ms = 950 ms`, up to `28` samples.
+- Head-drift guide warns when head drifts `> head_drift_warn_deg` (`7.0°`).
 - Rejection order: missing face/pose → blink → occluded → low confidence → invalid → head angular (`> 20 deg/s`) or translational (`> 0.20 /s`) speed.
-- **MAD pruning:** drops intra-target `(u_iris, v_corner)` outliers exceeding `mad_outlier_sigma = 2.5` (never dropping below 55% of frames), with one automatic target retry if too few clean samples survive.
+- **MAD pruning:** drops intra-target `(u_iris, v_corner)` outliers exceeding `mad_outlier_sigma = 2.5` (keeping ≥ 55%), with one automatic target retry.
+- **Error heatmap:** `CalibrationResultDialog` displays per-target pixel error spatially so weak corners stand out immediately.
+- **Quick Drift Fix (`DriftCalibrationSession`):** 4-point re-anchoring session applying `FittedGazeModel.apply_drift_correction()` over pre-drift predictions and reporting before/after pixel error.
 
-## 7. Regression Comparison & JSON Serialization
+## 7. Regression Model Comparison & JSON Serialization
 
 Evaluates both **per-target stratified held-out validation** (`25%`) and **target-grouped CV** (`LeaveOneGroupOut` for ≤ 16 targets, `GroupKFold` up to 8 splits otherwise):
 
-| Model Key | Features | Estimator |
+| Model Key | Display Name | Estimator |
 | --- | --- | --- |
-| `polynomial_deg2` | Degree-2 expansion of `(u_iris, v_corner)` | OLS `LinearRegression` |
-| `ridge_linear` | All 11 gaze + head pose features | `Ridge` (CV-tuned `alpha`) |
-| `poly_ridge_pose` | Degree-2 `(u_iris, v_corner)` + pose + `(u·yaw, v·pitch)` | `Ridge` (CV-tuned `alpha`) |
+| `polynomial_deg2` | Polynomial (deg 2, core) | OLS `LinearRegression` |
+| `ridge_gaze_only` | Ridge (eyes/NN, no pose) | `Ridge` (CV-tuned `alpha`) |
+| `ridge_linear` | Ridge (linear + pose) | `Ridge` (CV-tuned `alpha`) |
+| `poly_ridge_pose` | Ridge (poly deg 2 + pose) | `Ridge` (CV-tuned `alpha`) |
+| `rbf_kernel_ridge` | RBF KernelRidge (nonlinear) | `KernelRidge(kernel="rbf")` (CV-tuned `alpha`, `gamma`, centered targets) |
 
-Near-constant features (`std < 1e-4`) are masked inactive. Model selection minimizes `cv_mean_px + 0.15 * cv_p95_px` (with `-1.5 px` regularization preference), refits on 100% of clean samples, and saves pure JSON (`no pickle`).
+Near-constant features (`std < 1e-4`) are masked inactive. The winner refits on 100% of clean samples and serializes strictly to **plain JSON** (no `pickle`), including RBF `dual_coef_` and `x_fit`.
 
-## 8. One Euro Filter & Fixation-Lock (`filters/one_euro.py`)
+## 8. One Euro Filter & Zero-Shake Jump-and-Park (`filters/one_euro.py`)
 
 Isotropic 2D One Euro Filter (Casiez, Roussel & Vogel, CHI 2012) using Euclidean speed `hypot(vx_hat, vy_hat)`:
 
 $$\tau = \frac{1}{2\pi f_c}, \quad \alpha = \frac{2\pi f_c \Delta t}{2\pi f_c \Delta t + 1}, \quad f_c = f_{\min} + \beta \cdot \text{speed}$$
 
-Current tuned defaults (`FilterSettings`, physical-pixel space):
+Key `FilterSettings` defaults (physical pixels):
 
 - `min_cutoff = 0.55 Hz`, `beta = 0.004`, `d_cutoff = 1.0 Hz`
-- Outlier rejection: `outlier_velocity_px_per_s = 7500.0`, confirmed over `2` frames within `220 px`
+- Outlier rejection: `7500 px/s`, confirmed over `2` frames within `220 px`
 - Confidence-adaptive smoothing strength: `0.65`
-- Blink freeze: enabled; lost tracking fade: `150 ms` delay, `350 ms` linear fade (re-anchors if lost `> 300 ms`)
-
-### Fixation-Lock State Machine
-
-- **MOVING → LOCKED:** When filtered gaze stays within `fixation_settle_radius_px` (`42 px`) for `fixation_settle_ms` (`220 ms`), locks at the **median** settled coordinate (`0.00 px` shake).
-- **Element Snap:** `snap_to_element(x, y)` locks dead-center onto a selected UI control (`is_element_locked = True`).
-- **LOCKED → MOVING:** Unlocks only when `max(cand_dist, raw_dist * 0.85)` exceeds `fixation_lock_radius_px` (`95 px`; × `element_break_multiplier = 1.85` when element-locked) continuously for `fixation_break_ms` (`140 ms`; × `1.8` when element-locked).
+- Blink freeze: enabled; lost fade: `150 ms` delay, `350 ms` fade; re-anchors if lost `> 300 ms`
+- **Jump-and-Park Fixation-Lock:**
+  - `fixation_median_window = 7` frames (rolling median rejects single-frame spikes)
+  - `fixation_lock_radius_px = 120.0` (× `element_break_multiplier = 1.85` when element-locked)
+  - `fixation_break_ms = 200.0`, `fixation_settle_radius_px = 55.0`, `fixation_settle_ms = 220.0`
+  - Deterministic **cubic ease-out glide**: `fixation_glide_ms = 160.0` advanced at 60 FPS UI rate
+  - Ring & element locking: `hold_ring_anchor()`, `release_ring_hold()`, `snap_to_element()`, `release_element_lock()`
+  - Gating options: `open_hand_move_enabled = True` (default), `blink_to_move_enabled = False` (optional)

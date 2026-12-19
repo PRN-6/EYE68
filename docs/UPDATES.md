@@ -1,93 +1,91 @@
 # Updates Log (Added, Updated & Changed)
 
-A chronological, module-level tracker so contributors can quickly review **what was added, updated, and changed** across commits and the current working tree without digging through raw diffs.
+A chronological, module-level tracker so contributors can quickly see **what was added, updated, and changed** across commits without digging through raw diffs.
 
 - Formal release notes: [CHANGELOG.md](../CHANGELOG.md)
 - Documentation hub: [docs/README.md](./README.md)
 
 ---
 
-## Working Tree (Unreleased — Phase 2 Interaction, Fixation-Lock & Packaging Fixes)
+## Commit `a3e87e1` — Gaze grid mode overlay and refined interaction, detection, and smoothing (2026-12-19)
 
 ### Added
 
 | Path | What Was Added | Notes |
 | --- | --- | --- |
-| `tracking/hand_tracker.py` | `HandTrackerWorker`, `HandSnapshot`, `HAND_CONNECTIONS` | Parallel offline MediaPipe `HandLandmarker` (`num_hands=1`) sharing `CameraCapture` frames, downscaled to max width `640`, throttled to `~15 Hz` when no hand is visible. Reuses `_ensure_mediapipe_drawing_stub()`. |
-| `interaction/__init__.py` | Interaction package exports | Exports element detector, gesture recognizer, and click executor. |
-| `interaction/element_detector.py` | `ElementDetector`, `DetectedElement` | Background COM/UIA worker scanning interactive Windows controls inside the circular discovery ring around the locked cursor (radial probe grid + bounded BFS, skips EYE68's own PID, innermost-wins dedupe, sorted by distance). |
-| `interaction/gesture_controller.py` | `GestureRecognizer`, `GestureEvent`, `GestureEventType` | Distinguishes thumb-index pinch touch (`PINCH_CYCLE`) from one-finger downward tap (`SINGLE_CLICK` / `DOUBLE_CLICK`) with hysteresis, cooldowns, and double-click timer window. |
-| `interaction/click_executor.py` | `ClickExecutor` | Isolated Win32 `SendInput` single/double-click dispatcher using virtual-desktop absolute coordinates and supporting `dry_run` mode. **Only** module permitted to dispatch OS click events. |
-| `overlay/discovery_overlay.py` | `DiscoveryRingOverlay` | Click-through Win32 overlay rendering the dashed outer discovery ring, scanning radar sweep, numbered element bounding boxes, selected pill label, and expanding click ripple feedback. |
-| `models/hand_landmarker.task` | Local MediaPipe hand model (`7,819,105` bytes) | Downloaded by `setup.bat` and release CI; bundled into standalone builds (ignored in git via `models/*.task`). |
-| `tests/test_interaction.py` | 4 new unit tests | Covers circle/rect intersection & innermost-wins dedupe, pinch cycle hysteresis, one-finger single/double click, and `ClickExecutor` dry-run/disabled safety. |
-| `docs/guides/USER_GUIDE.md` | End-user & calibration guide | Covers calibration, fixation-lock, discovery ring, hand gestures, tray icon, and emergency stop hotkey. |
-| `docs/guides/PACKAGING_AND_RELEASE.md` | Build & packaging reference | Consolidates Nuitka 4.4.4 / PyInstaller 6.22.3 findings, `libmediapipe.dll`, `matplotlib` stub, Inno Setup, and `dist/selftest.json` results. |
-| `docs/reference/INTERACTION_AND_GESTURES.md` | Phase 2 interaction spec | Documents UIA scan rules, gesture state machine thresholds, and `ClickExecutor` safety isolation. |
+| `overlay/grid_overlay.py` | `GridCell`, `GridOverlay`, `build_grid_cells()`, `circle_rect_overlap_area()`, `select_best_grid_cell()` | Optional click-through fullscreen `R×C` grid overlay (default `4×4`). Computes vectorized circle-rectangle overlap area, applies switch-margin hysteresis against border flicker, draws enclosing circle & live overlap circle while steering. |
+| `config/settings.py` | `GridSettings` (`enabled=False`, `rows=4`, `cols=4`, `show_grid_lines`, `show_cell_labels`, `grid_line_opacity=0.24`, `scan_full_cell=True`) | Wired into `AppSettings.grid` and exported from `config/__init__.py`. |
+| `tests/test_grid_mode.py` | 7 unit tests | Covers grid partitioning, circle-rect overlap area accuracy, highest-area selection across borders, settings roundtrip, and Win32 overlay styles. |
+| `docs/reference/GRID_MODE.md` | Grid Mode specification | Documents cell geometry, overlap selection, full-cell UIA clipping, and settings defaults. |
 
 ### Changed / Updated
 
 | Path | What Changed | Why |
 | --- | --- | --- |
-| `config/paths.py`, `config/settings.py`, `config/__init__.py` | Added `default_hand_model_path()`, `InteractionSettings` (discovery ring, hand gesture, and click defaults), and `FilterSettings` fixation-lock fields; retuned `min_cutoff` `0.85 → 0.55`, `beta` `0.005 → 0.004`. | Centralizes Phase 2 configuration and eliminates stationary cursor micro-shake via fixation-lock. |
-| `filters/one_euro.py` | Added fixation-lock state machine (`is_locked`, `is_element_locked`, `locked_duration_ms`), `snap_to_element()`, and `release_element_lock()`. | Holds cursor dead-still (`0.00 px` shake) once settled or snapped onto an element; unlocks only on deliberate gaze shift. |
-| `tracking/pipeline.py` | Exposed `camera` property, `snap_to_element()`, and `release_element_lock()`. | Allows `HandTrackerWorker` to share the single webcam stream and lets pinch cycling snap cleanly. |
-| `tracking/face_tracker.py` | Added `_ensure_mediapipe_drawing_stub()` before importing `mediapipe.tasks`. | Prevents `mediapipe 1.2.3`'s eager `drawing_utils` import from failing when unused `matplotlib` is excluded from standalone builds. |
-| `overlay/__init__.py` | Exported `DiscoveryRingOverlay`. | Keeps overlay public API unified. |
-| `desktop/tray.py` | Added checkable click-actions toggle (`toggle_click_actions_requested`, `set_click_actions_checked`). | Lets users disable/enable OS click actions instantly from the system tray. |
-| `main.py` | Wired `HandTrackerWorker`, `ElementDetector`, `ClickExecutor`, `DiscoveryRingOverlay`, scan callback marshaling, pinch-to-cycle snap, finger-tap click dispatch, and tray click toggle. | Connects Phase 2 interaction cleanly off the tracking and UI hot paths. |
-| `ui/dashboard.py` | Added `Cursor State`, `Discovery Ring`, and `Hand Gesture` telemetry rows, fixation-lock controls, and **Element Discovery Ring & Hand Gestures** settings group. | Surfaces live gesture/lock diagnostics and runtime toggles. |
-| `tests/test_one_euro.py` | Expanded to 6 tests covering fixation-lock behavior. | Verifies zero-shake lock and deliberate unlock behavior. |
-| `tests/test_overlay_and_safety.py` | Renamed safety test to `test_only_click_executor_may_dispatch_os_click_events`, allow-listing only `interaction/click_executor.py`. | Preserves strict OS-input isolation: gaze tracking, overlays, and UI still cannot call mouse-injection APIs. |
-| `requirements.txt` | Added `uiautomation>=2.0.20` and `comtypes>=1.4` (`win32` only). | Required for native Windows UI Automation element discovery. |
-| `setup.bat`, `.github/workflows/windows-release.yml` | Download `models/hand_landmarker.task` alongside `face_landmarker.task`. | Ensures offline hand-gesture support in dev and CI builds. |
-| `build.bat`, `packaging/eye68.spec` | Explicitly bundle `mediapipe\tasks\c\libmediapipe.dll` (69.3 MB) and `models\hand_landmarker.task`; add `uiautomation`/`comtypes` hidden imports; narrow MediaPipe include; exclude heavy unrelated packages (`torch`, `tensorflow`, `pandas`, `sounddevice`, etc.); flatten `ISCC.exe` detection. | Fixes standalone Nuitka/PyInstaller bundling and shrinks build bloat. |
-| `installer.iss` | Shortcut `IconFilename` changed from `{app}\assets\eye68.ico` to `{app}\{#MyAppExeName}`. | Uses the icon embedded directly inside `EYE68.exe`. |
-| `.gitignore` | Simplified to ignore `.venv/`, `.build_tmp/`, `build/`, `dist/`, `__pycache__/`, `*.pyc`, `*.pyo`, `.pytest_cache/`, `data/`, `models/*.task`, and `*.tmp`. | Keeps repo clean across build artifacts and downloaded task models. |
-| `README.md` | Added Phase 1 packaging findings and updated links/status for reorganized `docs/`. | Documents real measured Nuitka/PyInstaller build results. |
-| `docs/` | Reorganized flat markdown files into `architecture/`, `guides/`, and `reference/`, keeping `README.md` and `UPDATES.md` at `docs/` top level. | Makes contributor navigation clear as the codebase spans tracking, desktop shell, packaging, and Phase 2 interaction. |
-
-### Open Follow-Up Item Noted
-
-- `THIRD_PARTY_NOTICES.txt` does not yet include `uiautomation`, `comtypes`, `Pillow`, or `hand_landmarker.task` — add those attributions before cutting a public release tag.
-- `build.bat` / `installer.iss` / `packaging/eye68.spec` should be re-run cleanly after the Phase 2 working-tree edits are finalized, and `EYE68-Setup-x64.exe` tested on a clean Windows VM without Python.
+| `interaction/element_detector.py` | Major upgrade: batched cross-process `FindAllBuildCache` per top-level window (up to 3 windows under ring/cell), `clip_rect` full-cell scanning, `_probe_offsets()`, drops patternless wrapper containers, numbers all kept rows in reading order, raises default `max_detected_elements` `12 → 60`. | Faster, far more complete UI element detection across dense desktop apps, browsers, and Grid Mode cells. |
+| `overlay/discovery_overlay.py` | Non-overlapping numbered badge placement and cleaner element highlight rendering. | Keeps labels readable when many elements are detected in a cell or ring. |
+| `interaction/gesture_controller.py` | Added **open-hand gate** (`open_hand_hold_frames=2`, `open_hand_release_frames=2`, `move_cursor_active`) and **post-pinch click guard** (`post_pinch_click_guard_ms=550.0`); pinch release also starts guard window. | Lets users hold an open palm to steer freely and close to a fist / lower hand to lock dead-still, while stopping accidental clicks right after pinching. |
+| `filters/one_euro.py` | Added `hold_ring_anchor()` and `release_ring_hold()`, plus open-hand gating support. | Keeps cursor firmly anchored while inspecting a discovery ring or grid cell and transitions cleanly when steering. |
+| `config/settings.py` | Added `FilterSettings.open_hand_move_enabled=True`, `InteractionSettings.open_hand_*`, `pinch_repeat_hold_ms=0.0` (strictly 1 step per pinch), `post_pinch_click_guard_ms=550.0`; retuned `pinch_close_ratio` `0.34 → 0.37`, `pinch_open_ratio` `0.50 → 0.45`, `pinch_cooldown_ms` `280 → 260`, `one_finger_min_pinch_ratio` `0.58 → 0.56`. | Improves gesture reliability and ergonomics in live use. |
+| `desktop/tray.py` | Added checkable **4×4 Grid Mode** action (`toggle_grid_mode_requested`, `set_grid_mode_checked()`). | Toggle Grid Mode directly from the system tray without opening the dashboard. |
+| `tracking/pipeline.py`, `tracking/hand_tracker.py`, `main.py`, `ui/dashboard.py` | Wired `GridOverlay`, full-cell scan mode, open-hand move gating, and Grid Mode controls/sync across dashboard Controls, Settings, and tray. | Full end-to-end Grid Mode & gesture integration. |
+| `tests/test_interaction.py`, `tests/test_one_euro.py` | Expanded to 8 interaction tests and 9 One Euro / stabilizer tests (+6 new tests covering post-pinch guard, open-hand move/fist-lock, wrapper dedupe, non-overlapping badges, probe offsets, and open-hand gating). | Verifies all refined gesture, detection, and locking behaviors. |
 
 ---
 
-## Commit History
+## Commit `ac6a68b` — Hybrid MobileOne-S0 neural gaze tracking, calibration & smoothing (2026-12-19)
 
-### `bae3282` — Update documentation and changelog for desktop packaging (2026-12-19)
-- Updated all 10 markdown files (`README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, and `docs/*`) to reflect commits `31b6124`–`ba03e12`, license change, `%LOCALAPPDATA%\EYE68`, and `30 passed` tests.
+### Added
 
-### `ba03e12` — Add Windows desktop integration, packaging, installer, and tests (2026-12-19)
-- Added `desktop/` (`single_instance.py`, `tray.py`, `hotkey.py`, `startup.py`), `assets/` (`make_icon.py`, `eye68.png`, `eye68.ico`), `packaging/` (`eye68.spec`, `version_info.txt`), `setup.bat`, `run-dev.bat`, `build.bat`, `installer.iss`, `.github/workflows/windows-release.yml`, and `tests/test_desktop_integration.py` (7 tests).
-- Updated `main.py` (`--minimized`, `--self-test`, `--self-test-out`, rotating file logs, multi-monitor `QScreen` switching), `ui/dashboard.py` (Windows Desktop Integration settings & close-to-tray), `config/settings.py` (`APP_VERSION`, `DesktopSettings`, `logs_dir`, dynamic `resolved_model_path()`), `tracking/face_tracker.py`, `benchmark.py`, and `requirements.txt` (`onnxruntime`, `pillow`).
+| Path | What Was Added | Notes |
+| --- | --- | --- |
+| `models/mobileone_s0_gaze.onnx` | Offline MobileOne-S0 Gaze360 ONNX model (`4,974,521` bytes) | MIT-licensed (`yakhyo/gaze-estimation`); downloaded by `setup.bat`, `setup_windows.ps1`, and release CI; bundled into standalone builds. |
+| `tracking/gaze_estimator.py` | `MobileOneGazeHybridBackend` (`mobileone_hybrid_v1`), `HYBRID_NN_FEATURE_NAMES` (19 features), `IRIS_FEATURE_NAMES` (upgraded to 15 features with `eyeLook*` blendshapes), `resolve_backend_name()`, `available_gaze_backends()`, Gaze360 bin decoding, padded mirrored face cropping | Runs on ONNX Runtime `CPUExecutionProvider`; `"auto"` picks `mobileone_hybrid_v1` when model + `onnxruntime` are available, else gracefully falls back to `iris_landmark_v1`. |
+| `tracking/eye_tracker.py` | `_refine_iris_center_subpixel()` (bounded Timm & Barth gradient-dot-product refinement) + fused `eyeLook*` blendshapes (`bs_look_x`, `bs_look_y`, `bs_look_up`, `bs_look_down`) | Sharpens iris center localization on open full-res eye ROIs and leverages MediaPipe's CNN eye-look blendshapes at zero extra inference cost. |
+| `calibration/regression.py` | Expanded candidate pool to 5+ models: `polynomial_deg2`, `ridge_gaze_only`, `ridge_linear`, `poly_ridge_pose`, and **`rbf_kernel_ridge`** (`KernelRidge`, RBF kernel) + `apply_drift_correction()` | Better captures nonlinear eyeball/screen mappings and supports fast post-calibration drift correction. |
+| `calibration/calibrator.py` | `DriftCalibrationSession` (4-point quick drift fix), `TargetSampleBuffer`, head-drift guidance (`head_drift_warn_deg=7.0`), `CalibrationResultDialog` with `_ErrorHeatmapCanvas` | Visualizes per-target pixel error heatmap after calibration and fixes small posture drift in seconds without full recalibration. |
+| `config/paths.py`, `config/settings.py` | `default_gaze_onnx_path()`, `TrackingSettings.gaze_backend="auto"`, `gaze_onnx_path=""`, `use_subpixel_pupil_refinement=True`, `CalibrationSettings.grid_points` default `9 → 16`, `head_drift_warn_deg=7.0`, `FilterSettings` Jump-and-Park fields (`fixation_median_window=7`, `fixation_glide_ms=160.0`, `fixation_lock_radius_px` `95 → 120`, `fixation_break_ms` `140 → 200`, `fixation_settle_radius_px` `42 → 55`, optional `blink_to_move_*`) | Configures hybrid neural gaze, better calibration defaults, and ultra-steady Jump-and-Park cursor transitions. |
+| `THIRD_PARTY_NOTICES.txt` | Added #12 MobileOne-S0 Gaze360 ONNX (`yakhyo/gaze-estimation`, MIT) and #13 `uiautomation` & `comtypes` (Apache 2.0 / MIT) | Keeps bundled model & library notices current. |
 
-### `b7705d7` — Update LICENSE, add THIRD_PARTY_NOTICES.txt and config/paths.py (2026-12-19)
-- Added `config/paths.py` (dev/Nuitka/PyInstaller asset resolution & `%LOCALAPPDATA%\EYE68`) and `THIRD_PARTY_NOTICES.txt`.
-- Updated `LICENSE` from MIT template to All Rights Reserved notice referencing `THIRD_PARTY_NOTICES.txt`.
+### Changed / Updated
 
-### `281791e` — Add docs, README, repository metadata, and .gitignore (2026-12-19)
-- Added initial `docs/`, GitHub templates, CI workflow, root governance files, `.gitignore`, and `.gitattributes`.
-- Updated `camera/capture.py`: replaced `_choose_device_index()` with `_acquire_capture()` to avoid closing/reopening the webcam during startup/reconnect.
+| Path | What Changed | Why |
+| --- | --- | --- |
+| `filters/one_euro.py` | Upgraded fixation-lock to **Zero-Shake Jump-and-Park**: rolling median window (`7` frames) + deterministic cubic ease-out glide (`160 ms`) at 60 FPS UI rate. | Eliminates wobble during transitions and makes cursor feel crisp and rock-steady. |
+| `setup.bat`, `setup_windows.ps1`, `build.bat`, `packaging/eye68.spec`, `.github/workflows/windows-release.yml` | Download & bundle `models/mobileone_s0_gaze.onnx`. | Ensures offline hybrid neural gaze in dev, standalone builds, and release CI. |
+| `benchmark.py` | Updated synthetic feature vector from 11 → 15 elements (`bs_look_*` blendshapes). | Matches upgraded `IRIS_FEATURE_NAMES`. |
+| `tests/test_calibration_and_regression.py`, `tests/test_tracking_math.py`, `tests/test_one_euro.py` | Added tests for `rbf_kernel_ridge` roundtrip & drift correction, `eyeLook*` blendshapes & sub-pixel pupil refinement, `MobileOneGazeHybridBackend` bin decoding, and Jump-and-Park behavior. | Verifies neural hybrid tracking, drift correction, and upgraded stabilization. |
+| `tracking/pipeline.py`, `main.py`, `ui/dashboard.py` | Connected `gaze_backend` resolution, 4-point quick drift fix UI, `CalibrationResultDialog` heatmap, and updated Jump-and-Park tuning controls. | Surfaces hybrid gaze and drift-fix workflows directly in the dashboard. |
 
-### `31b6124` — Add overlay, dashboard, pipeline, tests, benchmark, and setup script (2026-12-19)
-- Added `tracking/pipeline.py`, `overlay/virtual_cursor.py`, `ui/dashboard.py`, `main.py`, `benchmark.py`, `setup_windows.ps1`, and initial 5 pytest modules.
-- Retuned `FilterSettings` (`min_cutoff` `1.15 → 0.85`, `beta` `0.035 → 0.005`) and reordered sample rejection checks in `calibration/calibrator.py`.
+---
 
-### `b25d279` — Add tracking and calibration modules (2026-12-19)
-- Added `tracking/` (`face_tracker.py`, `head_pose.py`, `eye_tracker.py`, `gaze_estimator.py`) and `calibration/` (`regression.py`, `calibrator.py`, `accuracy_test.py`).
+## Commit `a14c981` — Add Phase 2 interaction modules and reorganize docs (2026-12-19)
 
-### `b24d358` — Initial commit: EYE68 Phase 1 scaffold (2026-12-19)
-- Added `pyproject.toml`, `requirements.txt`, `models/face_landmarker.task` (`3,758,596` bytes), `config/settings.py`, `camera/capture.py`, and `filters/one_euro.py`.
+- Added `tracking/hand_tracker.py` (`HandTrackerWorker`), `interaction/` (`element_detector.py`, `gesture_controller.py`, `click_executor.py`), `overlay/discovery_overlay.py`, `tests/test_interaction.py`, and `docs/` subfolders (`architecture/`, `guides/`, `reference/`).
+- Added fixation-lock initial state machine in `filters/one_euro.py`, `_ensure_mediapipe_drawing_stub()` in `tracking/face_tracker.py`, `libmediapipe.dll` explicit bundling in `build.bat`, `uiautomation`/`comtypes` in `requirements.txt`, tray click toggle in `desktop/tray.py`, and updated `.gitignore` + `installer.iss` icon path.
+- Updated safety audit in `tests/test_overlay_and_safety.py` to allow-list only `interaction/click_executor.py`.
+
+---
+
+## Earlier Commits
+
+- **`bae3282`** — Updated docs and changelog for desktop packaging (`30 passed`).
+- **`ba03e12`** — Added Windows desktop integration (`desktop/`: single-instance guard, system tray, global hotkey `Ctrl+Alt+Shift+E`, opt-in HKCU startup), `assets/` icon generator, `packaging/` (`eye68.spec`, `version_info.txt`), `setup.bat`, `run-dev.bat`, `build.bat`, `installer.iss`, `.github/workflows/windows-release.yml`, and `tests/test_desktop_integration.py`.
+- **`b7705d7`** — Added `config/paths.py` (dev/Nuitka/PyInstaller resolution & `%LOCALAPPDATA%\EYE68`), `THIRD_PARTY_NOTICES.txt`, and updated `LICENSE`.
+- **`281791e`** — Added initial `docs/`, GitHub templates/CI, governance files, and `_acquire_capture()` camera refactor in `camera/capture.py`.
+- **`31b6124`** — Added `tracking/pipeline.py`, `overlay/virtual_cursor.py`, `ui/dashboard.py`, `main.py`, `benchmark.py`, `setup_windows.ps1`, and initial 5 test modules.
+- **`b25d279`** — Added `tracking/` (`face_tracker.py`, `head_pose.py`, `eye_tracker.py`, `gaze_estimator.py`) and `calibration/` (`regression.py`, `calibrator.py`, `accuracy_test.py`).
+- **`b24d358`** — Initial scaffold (`pyproject.toml`, `requirements.txt`, `models/face_landmarker.task`, `config/settings.py`, `camera/capture.py`, `filters/one_euro.py`).
 
 ---
 
 ## Latest Verification Snapshot (2026-12-19)
 
-- **Unit tests:** `.\.venv\Scripts\python.exe -m pytest -v` → **`35 passed in 4.10s`** (7 test modules, including `test_interaction.py`, fixation-lock tests, desktop integration tests, Win32 overlay styles, and `test_only_click_executor_may_dispatch_os_click_events`).
-- **Compiled build self-test (`dist/selftest.json`, PyInstaller `EYE68.exe`):** `all_required_passed: true` — `data_dir_writable`, `icon_present`, `notices_present`, `onnxruntime 1.31.1`, `mediapipe_model` (`3,758,596` bytes), `virtual_cursor_overlay` (`ex_style=0x80800a8`, `1920×1080 @ 125%`), `system_tray` (`available: true`), `webcam` (`Camera 0 (MSMF, 1280x720)`). Installer present at `dist\EYE68-Setup-x64.exe` (`145,368,449` bytes). *(Rebuild after committing Phase 2 working-tree edits so `hand_landmarker.task` and `interaction/` are verified inside the bundle.)*
-- **Live benchmark (`data/reports/benchmark_20261219_142106.json`, pre-Phase 2 baseline):**
-  - `640×480` MSMF: `30.21` cam FPS, `29.99` proc FPS, `8.03 ms` mean inference (`9.80 ms` p95), `12.04 ms` mean latency (`16.45 ms` p95), `3.9%` normalized CPU, `388.8 MB` RSS.
-  - `1280×720` MSMF: `30.22` cam FPS, `30.02` proc FPS, `9.14 ms` mean inference (`10.93 ms` p95), `14.60 ms` mean latency (`19.00 ms` p95), `8.8%` normalized CPU, `407.5 MB` RSS.
-  - Microbenchmarks: `16-pt` regression fit `540.59 ms`, single prediction `18.0 µs`, One Euro update `4.12 µs`.
+- **Unit tests:** `.\.venv\Scripts\python.exe -m pytest -v` → **`52 passed in 9.10s`** across 8 test modules (including hybrid MobileOne-S0, RBF KernelRidge & drift correction, Grid Mode, batched UIA dedupe/badges, open-hand & post-pinch gesture guards, fixation-lock Jump-and-Park, desktop integration, Win32 overlay styles, and `SendInput` isolation audit).
+- **Compiled build self-test (`dist/selftest.json`, pre-Phase-2 PyInstaller bundle):** `all_required_passed: true` (`EYE68-Setup-x64.exe` `145,368,449` bytes). *(Rebuild after `a3e87e1` so `hand_landmarker.task`, `mobileone_s0_gaze.onnx`, `uiautomation`, and Grid Mode are verified in the bundle.)*
+- **Live benchmark (`data/reports/benchmark_20261219_142106.json`, pre-MobileOne/Phase-2 baseline):**
+  - `640×480` MSMF: `30.21` cam FPS, `29.99` proc FPS, `8.03 ms` inf mean (`9.80 ms` p95), `12.04 ms` latency mean (`16.45 ms` p95), `3.9%` norm. CPU, `388.8 MB` RSS.
+  - `1280×720` MSMF: `30.22` cam FPS, `30.02` proc FPS, `9.14 ms` inf mean (`10.93 ms` p95), `14.60 ms` latency mean (`19.00 ms` p95), `8.8%` norm. CPU, `407.5 MB` RSS.
+  - *(Re-run `benchmark.py` to measure `mobileone_hybrid_v1` CPU/latency alongside `HandTrackerWorker`.)*
+- **Docs hygiene:** Removed duplicate flat files previously left at `docs/*.md`; all docs now live cleanly under `docs/architecture/`, `docs/guides/`, and `docs/reference/` alongside `docs/README.md` and `docs/UPDATES.md`.
+- **Minor notice check:** `THIRD_PARTY_NOTICES.txt` now includes #12 MobileOne-S0 Gaze360 ONNX and #13 `uiautomation`/`comtypes`; optionally add `Pillow` and `hand_landmarker.task` explicitly before a public release tag.

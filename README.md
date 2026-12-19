@@ -1,27 +1,25 @@
-# EYE68 — Phase 1: Eye-Controlled Virtual Cursor
+# EYE68 — Eye-Controlled Virtual Cursor & Assistive Interaction
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6)
 ![Python](https://img.shields.io/badge/python-3.10--3.12-3776AB)
 ![Offline](https://img.shields.io/badge/offline-100%25-success)
 ![Version](https://img.shields.io/badge/version-0.1.0-D4FF00?labelColor=171A21)
-![Tests](https://img.shields.io/badge/pytest-30%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-52%20passed-brightgreen)
 
-**EYE68** is an offline, standalone Windows desktop application that tracks eye movements using an ordinary laptop webcam and renders an **independent `#D4FF00` virtual cursor** on the screen—without moving, hiding, replacing, or clicking the real Windows mouse cursor.
+**EYE68** is a 100% offline Windows desktop application that tracks eye gaze using an ordinary laptop webcam and renders an **independent `#D4FF00` virtual cursor**, paired with **Jump-and-Park stabilization**, an optional **`4×4` Grid Mode**, a **batched UI Automation discovery ring**, and **opt-in hand-gesture clicking**.
 
-> **Phase 1 safety invariant:** EYE68 never calls `SetCursorPos`, `mouse_event`, `SendInput`, `ShowCursor(False)`, `QCursor.setPos`, `pyautogui`, or `pynput`. This is enforced by an automated static check in `tests/test_overlay_and_safety.py`.
+> **OS input safety isolation:** Gaze tracking, overlays, dashboard, calibration, and desktop modules **never** call `SetCursorPos`, `mouse_event`, `SendInput`, `ShowCursor(False)`, `QCursor.setPos`, `pyautogui`, or `pynput`. Only `interaction/click_executor.py` may dispatch opt-in `SendInput` left clicks on explicit one-finger tap gestures (toggleable in Settings and the system tray). Enforced automatically by `tests/test_overlay_and_safety.py`.
 
 ---
 
-## Features
+## Key Features
 
-- **Decoupled webcam pipeline** (`camera/capture.py`) — auto-detects cameras, prefers MSMF on Windows, uses a dedicated capture thread with a single-slot latest-frame mailbox (no frame queue buildup), and reconnects gracefully.
-- **Eye & head-pose tracking** (`tracking/`) — MediaPipe Tasks API `FaceLandmarker` (478 landmarks including irises + blendshapes + 4×4 transform matrix), local eye-corner orthonormal basis, 3D head-canonical de-rotation, EAR + blendshape blink hysteresis with recovery cooldown, occlusion checks, confidence-weighted binocular fusion, and a pluggable `GazeBackend` interface ready for future models such as **L2CS-Net** (`onnxruntime` included).
-- **Calibration & regression comparison** (`calibration/`) — fullscreen DPI-aware 9-, 16-, and 25-point animated calibration grids, motion/blink/confidence sample rejection, MAD outlier pruning, automatic comparison of **Polynomial (deg 2)** vs **Ridge (linear, gaze + pose)** vs **Ridge (poly deg 2 + pose)** using both held-out validation samples and target-grouped cross-validation, and plain JSON profile persistence (no `pickle`).
-- **Independent virtual cursor overlay** (`overlay/virtual_cursor.py`) — compact borderless, transparent, always-on-top, click-through, taskbar-less, no-activate PySide6 overlay (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) styled in acid lime `#D4FF00` with a center dot and cached radial glow.
-- **One Euro Filter stabilization** (`filters/one_euro.py`) — isotropic 2D One Euro Filter, outlier rejection with saccade confirmation, confidence-adaptive smoothing, blink freezing, tracking-loss fading, and screen boundary clamping.
-- **Native Windows desktop integration** (`desktop/`, `config/paths.py`) — single-instance guard with IPC focus wake, system tray icon & menu, global emergency stop hotkey (`Ctrl+Alt+Shift+E`, configurable), opt-in per-user Windows startup (`HKCU\...\Run`, disabled by default), multi-monitor target selection with negative-origin DPI scaling, rotating logs, and per-user data storage in `%LOCALAPPDATA%\EYE68`.
-- **Standalone packaging & installer** (`build.bat`, `packaging/`, `installer.iss`, `.github/workflows/windows-release.yml`) — Nuitka standalone build with PyInstaller fallback, automated `--self-test` verification, and per-user non-admin Inno Setup installer (`EYE68-Setup-x64.exe`).
-- **Debug dashboard & evaluation tools** (`ui/dashboard.py`, `calibration/accuracy_test.py`, `benchmark.py`) — live annotated preview, FPS/latency/confidence/pose telemetry, model comparison table, tuning & desktop settings, randomized accuracy test, and CLI benchmark harness.
+- **Hybrid neural + landmark gaze tracking** (`tracking/`) — combines **MobileOne-S0 Gaze360 ONNX** (`mobileone_hybrid_v1`, 19 features on `CPUExecutionProvider`) with MediaPipe `FaceLandmarker` (478 landmarks + `eyeLook*` blendshapes + 4×4 transform matrix), bounded Timm & Barth sub-pixel pupil refinement, EAR + blendshape blink hysteresis, and automatic fallback to `iris_landmark_v1` (15 features).
+- **Zero-shake Jump-and-Park stabilization** (`filters/one_euro.py`) — isotropic 2D One Euro Filter upgraded with rolling-median lock (`7` frames), deterministic cubic ease-out glide (`160 ms`), ring/element anchoring, blink freeze, tracking-loss fade, and outlier rejection.
+- **Calibration, error heatmap & quick drift fix** (`calibration/`) — DPI-aware 9-, 16- (default), and 25-point animated calibration, 4-point **Quick Drift Fix**, MAD outlier pruning, head-drift guidance, automatic comparison of **Polynomial (deg 2)**, **Ridge**, and **RBF KernelRidge** with target-grouped CV, per-target error heatmap dialog, and plain JSON profiles (no `pickle`).
+- **Optional `R×C` Grid Mode** (`overlay/grid_overlay.py`) — toggleable `4×4` click-through grid selecting the cell with highest circle-overlap area (with switch-margin hysteresis) and full-cell UI scanning.
+- **Batched UIA discovery ring & hand gestures** (`interaction/`, `tracking/hand_tracker.py`, `overlay/discovery_overlay.py`) — single cross-process `FindAllBuildCache` per window, non-overlapping numbered badges (`max_detected_elements = 60`), open-hand unlock/steer (fist locks), pinch-to-cycle (1 step per deliberate pinch + `550 ms` post-pinch click guard), and one-finger single/double-click.
+- **Native Windows desktop shell & installer** (`desktop/`, `config/paths.py`, `build.bat`, `installer.iss`) — single-instance guard, system tray (Quick toggles for Grid Mode & Click Actions), global emergency stop hotkey (`Ctrl+Alt+Shift+E`), opt-in per-user auto-start (`HKCU\...\Run`), multi-monitor DPI scaling, `%LOCALAPPDATA%\EYE68` storage, and Nuitka/PyInstaller + Inno Setup packaging.
 
 ---
 
@@ -33,13 +31,7 @@
 setup.bat
 ```
 
-Or include Nuitka & PyInstaller packaging tools:
-
-```cmd
-setup.bat --with-build
-```
-
-*(PowerShell alternative: `.\setup_windows.ps1 -RunTests`)*
+Downloads all 3 offline models (`face_landmarker.task`, `hand_landmarker.task`, `mobileone_s0_gaze.onnx`) and generates `assets/eye68.ico`. Add `--with-build` to install Nuitka and PyInstaller packaging tools. *(PowerShell alternative: `.\setup_windows.ps1 -RunTests`)*
 
 ### 2. Launch EYE68
 
@@ -64,37 +56,30 @@ build.bat pyinstaller   :: Force PyInstaller (packaging\eye68.spec)
 
 With **Inno Setup 6** installed, `build.bat` outputs `dist\EYE68-Setup-x64.exe` (non-admin per-user installer).
 
-**Phase 1 packaging findings (2026-12-19):**
-- **Nuitka 4.4.4 + MSVC 14.5** compiled 1,608 C files cleanly (~26m42s) with ONNX Runtime, PySide6, OpenCV, scikit-learn, and SciPy bundled. `--self-test` exposed two `mediapipe 1.2.3` issues: eager `matplotlib.pyplot` import in `drawing_utils.py`, and `ctypes`-loaded `mediapipe\tasks\c\libmediapipe.dll` (69.3 MB). Both are now fixed in `tracking/face_tracker.py` (minimal stub only when `matplotlib` is excluded) and `build.bat`.
-- **PyInstaller 6.22.3 fallback** built `dist\EYE68\EYE68.exe` (~520.6 MB unpacked, console disabled, embedded icon & `VERSIONINFO`) in ~2m16s and passed all `--self-test` checks (`data_dir_writable`, `icon_present`, `notices_present`, `onnxruntime 1.31.1`, `mediapipe_model`, `virtual_cursor_overlay` `ex_style=0x80800a8`, `system_tray`, `webcam`) — including with Python directories completely removed from `PATH`, empty `PYTHONPATH`/`PYTHONHOME`, and isolated `EYE68_DATA_DIR`.
-- **Clean-machine note:** Validate `EYE68-Setup-x64.exe` on a separate clean Windows 10/11 VM/PC without Python installed before public release.
+**Packaging findings (2026-12-19, pre-Phase-2/MobileOne baseline):**
+- **Nuitka 4.4.4 + MSVC 14.5** compiled 1,608 C files (~26m42s). `--self-test` exposed two `mediapipe 1.2.3` issues (eager `matplotlib.pyplot` import and `ctypes`-loaded `libmediapipe.dll`), both now fixed via `_ensure_mediapipe_drawing_stub()` and explicit DLL bundling in `build.bat`.
+- **PyInstaller 6.22.3 fallback** built `dist\EYE68\EYE68.exe` (~520.6 MB unpacked, ~2m16s) and passed all `--self-test` checks (`all_required_passed: true`) with Python removed from `PATH`, producing `dist\EYE68-Setup-x64.exe` (`~138.6 MiB`).
+- See [docs/guides/PACKAGING_AND_RELEASE.md](docs/guides/PACKAGING_AND_RELEASE.md) for details and post-`a3e87e1` rebuild checklist.
 
-### 4. Calibrate Your Eyes
+### 4. Calibrate & Test
 
-1. Sit naturally facing your webcam in even, front-facing lighting (avoid strong windows behind you).
-2. Click **Start Tracking** and verify your eyes and iris circles are tracked clearly in the preview.
-3. Choose **9-point (fast)**, **16-point (balanced)**, or **25-point (precise)** and click **Calibrate / Recalibrate**.
-4. Keep your head steady and follow the glowing `#D4FF00` dot until calibration finishes.
-   - `ESC` cancels; `R` restarts calibration.
-5. EYE68 saves your personalized JSON profile under `%LOCALAPPDATA%\EYE68\profiles\`, compares Polynomial vs Ridge models, and automatically activates the winning model.
-6. Optionally click **Run Accuracy Test** (tag lighting/head-movement condition) to measure real mean/median/p95 error, jitter, and latency.
+1. Sit naturally facing your webcam in even, front-facing lighting and click **Start Tracking**.
+2. Choose **9-point**, **16-point (default)**, or **25-point** and click **Calibrate / Recalibrate** (`ESC` cancels, `R` restarts).
+3. Inspect the post-calibration **error heatmap**; use the **4-point Quick Drift Fix** whenever posture shifts slightly.
+4. Optionally enable **Grid Mode** (`4×4`) from Controls, Settings, or the system tray menu, and run **Accuracy Test** to log mean/median/p95 error, jitter, and latency.
 
 ---
 
-## Measured Benchmark
+## Measured Baseline Benchmark
 
-Captured on the development host (`data/reports/benchmark_20261219_142106.json` — Windows 11 `10.0.26300`, Python `3.12.10`, 6C/12T Ryzen 5 8645HS class CPU, `15.2 GB` RAM, `HP Wide Vision HD Camera`):
+Captured on Windows 11 (`10.0.26300`), Python `3.12.10`, 6C/12T Ryzen 5 8645HS class CPU, `15.2 GB` RAM, `HP Wide Vision HD Camera` (`data/reports/benchmark_20261219_142106.json`, *pre-MobileOne-S0 / Phase-2 baseline*):
 
 | Resolution (MSMF) | Camera FPS | Processing FPS | Inference (mean / p95) | Latency (mean / p95) | CPU (norm.) | RAM RSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `640×480` | 30.21 | 29.99 | 8.03 ms / 9.80 ms | 12.04 ms / 16.45 ms | 3.9% | 388.8 MB |
 | `1280×720` | 30.22 | 30.02 | 9.14 ms / 10.93 ms | 14.60 ms / 19.00 ms | 8.8% | 407.5 MB |
 
-- 16-point model comparison & CV training: `540.59 ms`
-- Single-frame gaze prediction: `18.0 µs`
-- One Euro stabilizer update: `4.12 µs`
-
-Reproduce on your own hardware:
+Reproduce on your machine:
 
 ```powershell
 .\.venv\Scripts\python.exe benchmark.py --seconds 5
@@ -109,54 +94,41 @@ EYE/
 ├── main.py                      # DPI-aware app entry point, CLI flags, --self-test, Eye68Controller
 ├── benchmark.py                 # Live camera, inference, and microbenchmark CLI
 ├── setup.bat / run-dev.bat      # Windows dev setup & launcher scripts
-├── setup_windows.ps1            # PowerShell .venv setup script
+├── setup_windows.ps1            # PowerShell setup script
 ├── build.bat / installer.iss    # Nuitka/PyInstaller build + Inno Setup x64 installer
-├── pyproject.toml               # Package metadata & pytest config
-├── requirements.txt             # Runtime dependencies (incl. onnxruntime, pillow)
-├── config/
-│   ├── paths.py                 # Asset resolution (dev/Nuitka/PyInstaller) & %LOCALAPPDATA%\EYE68
-│   └── settings.py              # Typed settings, DesktopSettings, DPI-aware ScreenInfo
-├── desktop/
-│   ├── single_instance.py       # Named mutex + QLocalServer focus wake
-│   ├── tray.py                  # Native Windows system tray icon & menu
-│   ├── hotkey.py                # Global RegisterHotKey emergency stop (Ctrl+Alt+Shift+E)
-│   └── startup.py               # Opt-in per-user HKCU Run auto-start
+├── config/                      # paths.py (asset & %LOCALAPPDATA%\EYE68) + settings.py
+├── desktop/                     # single_instance.py, tray.py, hotkey.py, startup.py
 ├── camera/capture.py            # Threaded capture, MSMF-preferred, latest-frame mailbox
-├── tracking/
-│   ├── face_tracker.py          # MediaPipe FaceLandmarker (Tasks API, VIDEO mode)
-│   ├── head_pose.py             # Yaw/pitch/roll, position, scale, solvePnP fallback
-│   ├── eye_tracker.py           # Eye/iris geometry, blink hysteresis, binocular fusion
-│   ├── gaze_estimator.py        # Pluggable GazeBackend ABC + iris_landmark_v1
-│   └── pipeline.py              # Decoupled tracking worker thread
-├── calibration/
-│   ├── regression.py            # Polynomial vs Ridge vs Poly-Ridge + JSON serialization
-│   ├── calibrator.py            # 9/16/25-pt session, MAD filter, fullscreen Qt UI
-│   └── accuracy_test.py         # Randomized accuracy & jitter test
-├── filters/one_euro.py          # 1D/2D One Euro Filter & GazeStabilizer
-├── overlay/virtual_cursor.py    # Independent #D4FF00 click-through Win32 overlay
-├── ui/dashboard.py              # Live preview, telemetry, model table, settings UI
+├── tracking/                    # face_tracker, head_pose, eye_tracker, gaze_estimator, hand_tracker, pipeline
+├── calibration/                 # regression.py, calibrator.py (incl. drift fix & heatmap), accuracy_test.py
+├── interaction/                 # element_detector.py (batched UIA), gesture_controller.py, click_executor.py
+├── filters/one_euro.py          # 1D/2D One Euro Filter + Jump-and-Park GazeStabilizer
+├── overlay/                     # virtual_cursor.py, discovery_overlay.py, grid_overlay.py
+├── ui/dashboard.py              # Live preview, telemetry, model table, settings & toggles
 ├── assets/                      # make_icon.py, eye68.png, eye68.ico
-├── packaging/                   # eye68.spec (PyInstaller fallback), version_info.txt
-├── models/face_landmarker.task  # Bundled offline MediaPipe model
-├── tests/                       # 30 passing tests incl. desktop integration & safety audit
-├── docs/                        # Detailed contributor docs & updates log
-├── THIRD_PARTY_NOTICES.txt      # Bundled open-source component attributions
+├── packaging/                   # eye68.spec, version_info.txt
+├── models/                      # face_landmarker.task, hand_landmarker.task, mobileone_s0_gaze.onnx
+├── tests/                       # 8 modules, 52 passing tests incl. safety isolation audit
+├── docs/                        # Organized documentation (architecture/, guides/, reference/)
+├── THIRD_PARTY_NOTICES.txt      # Bundled open-source component & model attributions
 └── .github/                     # CI, Windows release workflow, PR & issue templates
 ```
 
 ---
 
-## Documentation for Contributors
+## Documentation
 
-Start with **[docs/README.md](docs/README.md)**:
+Start at **[docs/README.md](docs/README.md)**:
 
-- **[docs/UPDATES.md](docs/UPDATES.md)** — quick log of what was **added, updated, and changed** per commit/module
-- **[CHANGELOG.md](CHANGELOG.md)** — versioned release notes (Keep a Changelog format)
-- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — pipeline diagram, desktop shell, packaging paths, DPI coordinates, `GazeBackend` plugin interface
-- **[docs/CALIBRATION_AND_MATH.md](docs/CALIBRATION_AND_MATH.md)** — landmark indices, geometry, regression, One Euro math
-- **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** — setup, packaging, testing, benchmarking, conventions
-- **[docs/DECISIONS.md](docs/DECISIONS.md)** — Architecture Decision Records (ADRs 001–011)
-- **[docs/LIMITATIONS_AND_ROADMAP.md](docs/LIMITATIONS_AND_ROADMAP.md)** — documented limitations & future phases
+- **[docs/UPDATES.md](docs/UPDATES.md)** — quick **Added / Updated / Changed** log per commit
+- **[CHANGELOG.md](CHANGELOG.md)** — versioned release notes
+- **[docs/guides/USER_GUIDE.md](docs/guides/USER_GUIDE.md)** — calibration, drift fix, Grid Mode, gestures, tray & hotkey
+- **[docs/architecture/OVERVIEW.md](docs/architecture/OVERVIEW.md)** — data-flow diagram, threads, DPI, models, `GazeBackend`
+- **[docs/reference/CALIBRATION_AND_MATH.md](docs/reference/CALIBRATION_AND_MATH.md)** — landmarks, MobileOne-S0 hybrid, regression, Jump-and-Park math
+- **[docs/reference/INTERACTION_AND_GESTURES.md](docs/reference/INTERACTION_AND_GESTURES.md)** — batched UIA discovery, gestures, click isolation
+- **[docs/reference/GRID_MODE.md](docs/reference/GRID_MODE.md)** — optional `R×C` grid overlay & overlap selection
+- **[docs/guides/DEVELOPMENT.md](docs/guides/DEVELOPMENT.md)** · **[docs/guides/PACKAGING_AND_RELEASE.md](docs/guides/PACKAGING_AND_RELEASE.md)**
+- **[docs/architecture/DECISIONS.md](docs/architecture/DECISIONS.md)** (ADRs 001–016) · **[docs/architecture/ROADMAP.md](docs/architecture/ROADMAP.md)**
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** · **[SECURITY.md](SECURITY.md)** · **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)**
 
 ---
@@ -167,19 +139,8 @@ Start with **[docs/README.md](docs/README.md)**:
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Latest run (2026-12-19): **`30 passed in 5.61s`**.
-
----
-
-## Key Limitations
-
-- Integrated laptop webcams typically cap at `~30 FPS`; vertical RGB gaze accuracy is constrained by eyelid occlusion and lack of IR illumination.
-- Strong backlighting, dim lighting, glasses glare, and large head turns (`|yaw| > 22°–38°`, `|pitch| > 18°–30°`) reduce accuracy.
-- Multi-monitor target selection is supported, but single-calibration spanning across multiple monitors simultaneously is not yet implemented.
-- Phase 1 intentionally excludes OS mouse movement, clicking, gestures, magnetic snapping, screen understanding, and LLMs.
-
-See [docs/LIMITATIONS_AND_ROADMAP.md](docs/LIMITATIONS_AND_ROADMAP.md) for the full list.
+Latest run (2026-12-19): **`52 passed in 9.10s`**.
 
 ## License & Third-Party Notices
 
-See [LICENSE](LICENSE) for EYE68 repository licensing terms (All rights reserved unless otherwise specified). Third-party open-source libraries and bundled models retain their respective licenses; see [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+See [LICENSE](LICENSE) for EYE68 repository licensing terms. Third-party open-source libraries and bundled models retain their respective licenses; see [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

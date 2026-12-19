@@ -20,8 +20,9 @@
 
 - [ ] Updated `CHANGELOG.md` under `[Unreleased]`
 - [ ] Updated `docs/UPDATES.md` with module-level changes and rationale
-- [ ] Updated relevant files in `docs/` (architecture, math, ADRs, limitations) if applicable
-- [ ] Preserves Phase 1 safety invariant (no OS mouse movement, hiding, or click injection APIs)
+- [ ] Updated relevant docs under `docs/architecture/`, `docs/guides/`, or `docs/reference/` if applicable
+- [ ] Updated `THIRD_PARTY_NOTICES.txt` if dependencies or models changed
+- [ ] Preserves OS input safety isolation (only `interaction/click_executor.py` may call `SendInput`)
 - [ ] No `pickle`, cloud APIs, or runtime network calls introduced
 
 ## Verification

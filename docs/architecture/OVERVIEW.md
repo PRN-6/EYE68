@@ -1,6 +1,6 @@
 # System Architecture
 
-EYE68 separates webcam capture, gaze inference, hand-gesture recognition, UI Automation element discovery, stabilization, desktop shell integration, and UI rendering so no slow subsystem blocks tracking or input responsiveness.
+EYE68 separates webcam capture, hybrid gaze inference, hand-gesture recognition, UI Automation element discovery, Jump-and-Park stabilization, optional Grid Mode, desktop shell integration, and UI rendering so no slow subsystem stalls tracking or responsiveness.
 
 ## High-Level Data Flow
 
@@ -9,26 +9,27 @@ flowchart LR
     Cam["Webcam (MSMF / DSHOW)"] --> Cap["camera/capture.py\nCameraCapture Thread\n(1-slot latest-frame mailbox)"]
 
     Cap -->|latest frame| Pipe["tracking/pipeline.py\nTrackingPipeline Worker"]
-    Pipe --> Face["tracking/face_tracker.py\nFaceLandmarker"]
+    Pipe --> Face["tracking/face_tracker.py\nFaceLandmarker (478 lms + blendshapes)"]
     Face --> Pose["tracking/head_pose.py\nHeadPoseEstimator"]
-    Face --> Eyes["tracking/eye_tracker.py\nEyeTracker"]
+    Face --> Eyes["tracking/eye_tracker.py\nEyeTracker + Sub-pixel Pupil"]
     Pose --> Eyes
-    Pose --> Gaze["tracking/gaze_estimator.py\nGazeBackend"]
+    Pose --> Gaze["tracking/gaze_estimator.py\nMobileOne-S0 ONNX Hybrid / Iris+BS"]
     Eyes --> Gaze
-    Gaze --> Reg["calibration/regression.py\nFittedGazeModel"]
-    Reg --> Stab["filters/one_euro.py\nGazeStabilizer + Fixation-Lock"]
+    Gaze --> Reg["calibration/regression.py\nFittedGazeModel + Drift Fix"]
+    Reg --> Stab["filters/one_euro.py\nGazeStabilizer (Jump-and-Park)"]
 
     Cap -->|shared latest frame| Hand["tracking/hand_tracker.py\nHandTrackerWorker (~15 Hz idle)"]
     Hand --> Gest["interaction/gesture_controller.py\nGestureRecognizer"]
 
     Stab -->|TrackingSnapshot| UI["main.py (60 Hz QTimer)\nEye68Controller"]
     Gest -->|GestureEvent| UI
-    UI <--> UIA["interaction/element_detector.py\nElementDetector (COM/UIA Thread)"]
+    UI <--> UIA["interaction/element_detector.py\nElementDetector (Batched UIA Thread)"]
     UI -->|opt-in tap gesture| Click["interaction/click_executor.py\nClickExecutor (isolated SendInput)"]
     UI --> Dash["ui/dashboard.py\nDashboardWindow"]
     UI --> Ov["overlay/virtual_cursor.py\nVirtualCursorOverlay (#D4FF00)"]
     UI --> Ring["overlay/discovery_overlay.py\nDiscoveryRingOverlay"]
-    UI --> Cal["calibration/calibrator.py\nCalibrationWindow"]
+    UI --> Grid["overlay/grid_overlay.py\nGridOverlay (optional R×C)"]
+    UI --> Cal["calibration/calibrator.py\nCalibrationWindow & Heatmap Dialog"]
     UI --> Acc["calibration/accuracy_test.py\nAccuracyTestWindow"]
     Shell["desktop/\nTray · Hotkey · SingleInstance · Startup"] --> UI
 ```
@@ -37,25 +38,36 @@ flowchart LR
 
 | Package / File | Thread | Responsibility |
 | --- | --- | --- |
-| `main.py` | Main (Qt) | Enables Per-Monitor V2 DPI awareness before `QApplication`, parses `--minimized`/`--self-test`/`--self-test-out`, sets up rotating logging, enforces single instance, coordinates pipeline, hand tracker, UIA detector, overlays, tray, hotkey, and dashboard. |
-| `config/paths.py` | Shared | Resolves read-only bundled assets (`face_landmarker.task`, `hand_landmarker.task`, icons, notices, `LICENSE`) across source, Nuitka (`__compiled__`), and PyInstaller (`sys._MEIPASS`), plus writable `%LOCALAPPDATA%\EYE68`. |
-| `config/settings.py` | Shared | `APP_VERSION` (`0.1.0`), typed dataclasses (`Camera`, `Tracking`, `Filter`, `Interaction`, `Calibration`, `Overlay`, `Dashboard`, `Desktop`), dynamic model path resolution, and DPI-aware `ScreenInfo`. |
-| `desktop/` | Main (Qt) | `single_instance.py` (mutex + IPC wake), `tray.py` (menu incl. click toggle), `hotkey.py` (`RegisterHotKey` kill-switch), `startup.py` (opt-in HKCU auto-start). |
+| `main.py` | Main (Qt) | Enables Per-Monitor V2 DPI awareness before `QApplication`, parses `--minimized`/`--self-test`/`--self-test-out`, sets up rotating logging, enforces single instance, coordinates pipeline, hand tracker, UIA detector, overlays (cursor, discovery ring, grid), tray, hotkey, and dashboard. |
+| `config/paths.py` | Shared | Resolves read-only bundled assets (`face_landmarker.task`, `hand_landmarker.task`, `mobileone_s0_gaze.onnx`, icons, notices, `LICENSE`) across source, Nuitka (`__compiled__`), and PyInstaller (`sys._MEIPASS`), plus writable `%LOCALAPPDATA%\EYE68`. |
+| `config/settings.py` | Shared | `APP_VERSION` (`0.1.0`), typed dataclasses (`Camera`, `Tracking`, `Filter`, `Interaction`, `Grid`, `Calibration`, `Overlay`, `Dashboard`, `Desktop`), dynamic model path resolution, and DPI-aware `ScreenInfo`. |
+| `desktop/` | Main (Qt) | `single_instance.py` (mutex + IPC wake), `tray.py` (menu incl. `4×4 Grid Mode` and `Enable Click Actions`), `hotkey.py` (`RegisterHotKey` kill-switch), `startup.py` (opt-in HKCU auto-start). |
 | `camera/capture.py` | Capture thread | Auto-detects webcams, prefers MSMF on Windows, overwrites a single-slot mailbox with the newest frame, tracks actual camera FPS, handles reconnect backoff. |
 | `tracking/face_tracker.py` | Worker thread | Runs MediaPipe `FaceLandmarker` (`VIDEO` mode) and installs `_ensure_mediapipe_drawing_stub()` when `matplotlib` is excluded. |
 | `tracking/head_pose.py` | Worker thread | Screen-facing yaw/pitch/roll, normalized position, IOD scale, velocities; `cv2.solvePnP` fallback. |
-| `tracking/eye_tracker.py` | Worker thread | Orthonormal eye-corner basis, iris metrics, EAR + blendshape blink hysteresis, recovery cooldown, occlusion checks, confidence-weighted binocular fusion. |
-| `tracking/gaze_estimator.py` | Worker thread | Pluggable `GazeBackend` ABC, registry, and `IrisLandmarkGazeBackend` (`iris_landmark_v1`). |
+| `tracking/eye_tracker.py` | Worker thread | Orthonormal eye-corner basis, bounded Timm & Barth sub-pixel pupil refinement, `eyeLook*` blendshape fusion, EAR + blendshape blink hysteresis, recovery cooldown, occlusion checks, confidence-weighted binocular fusion. |
+| `tracking/gaze_estimator.py` | Worker thread | Pluggable `GazeBackend` ABC, registry, `IrisLandmarkGazeBackend` (15 features), and `MobileOneGazeHybridBackend` (19 features, Gaze360 ONNX via `CPUExecutionProvider`). `"auto"` resolves to hybrid when available. |
 | `tracking/pipeline.py` | Worker thread | Connects capture → tracking → regression → stabilizer; exposes `camera`, `snap_to_element()`, and `release_element_lock()`. |
 | `tracking/hand_tracker.py` | Hand thread | Shares `CameraCapture`, runs MediaPipe `HandLandmarker` (`num_hands=1`), downscales to max width `640`, throttles to `~15 Hz` when idle. |
-| `interaction/element_detector.py` | UIA thread | COM/UIA worker probing interactive Windows controls inside the circular discovery ring around the locked cursor. |
-| `interaction/gesture_controller.py` | Hand thread | State machine distinguishing thumb-index pinch cycle from one-finger single/double tap. |
+| `interaction/element_detector.py` | UIA thread | COM/UIA worker using single cross-process `FindAllBuildCache` per top-level window (up to 3 windows), optional `clip_rect` full-cell scanning, wrapper pruning, and reading-order numbering. |
+| `interaction/gesture_controller.py` | Hand thread | State machine for open-hand move gate, thumb-index pinch cycling (with post-pinch click guard), and one-finger single/double tap. |
 | `interaction/click_executor.py` | Main (Qt) | **Only** module permitted to dispatch Win32 `SendInput` left clicks; supports `enabled` flag and `dry_run` mode. |
-| `calibration/` | Main (Qt) | `regression.py` (Polynomial vs Ridge vs Poly-Ridge, JSON-only), `calibrator.py` (9/16/25-pt session + MAD pruning + fullscreen UI), `accuracy_test.py` (randomized accuracy & jitter suite). |
-| `filters/one_euro.py` | Worker thread | `OneEuroFilter1D`, isotropic `OneEuroFilter2D`, and `GazeStabilizer` with **Fixation-Lock** (`0.00 px` shake) and element-snap anchoring. |
+| `calibration/` | Main (Qt) | `regression.py` (`polynomial_deg2`, `ridge_gaze_only`, `ridge_linear`, `poly_ridge_pose`, `rbf_kernel_ridge`, drift correction, JSON-only), `calibrator.py` (9/16/25-pt calibration, 4-pt `DriftCalibrationSession`, MAD pruning, head-drift guidance, `CalibrationResultDialog` error heatmap), `accuracy_test.py`. |
+| `filters/one_euro.py` | Worker thread | `OneEuroFilter1D`, isotropic `OneEuroFilter2D`, and `GazeStabilizer` with **Zero-Shake Jump-and-Park** (rolling median + cubic ease-out glide), `hold_ring_anchor()`, `snap_to_element()`, and optional open-hand / blink-to-move gating. |
 | `overlay/virtual_cursor.py` | Main (Qt) | Compact layered `#D4FF00` click-through cursor (`WS_EX_LAYERED \| WS_EX_TRANSPARENT \| WS_EX_TOPMOST \| WS_EX_TOOLWINDOW \| WS_EX_NOACTIVATE`). |
-| `overlay/discovery_overlay.py` | Main (Qt) | Click-through outer discovery ring, scanning radar sweep, numbered element boxes, pill label, and expanding click ripple. |
-| `ui/dashboard.py` | Main (Qt) | Throttled live preview, telemetry (incl. Cursor State, Discovery Ring, Hand Gesture), model comparison table, and tuning/desktop/interaction settings. |
+| `overlay/discovery_overlay.py` | Main (Qt) | Click-through outer discovery ring, scanning radar sweep, non-overlapping numbered element badges, pill label, and expanding click ripple. |
+| `overlay/grid_overlay.py` | Main (Qt) | Click-through fullscreen `R×C` grid overlay highlighting the cell with highest circle-overlap area plus its enclosing circle and live steering circle. |
+| `ui/dashboard.py` | Main (Qt) | Throttled live preview, telemetry (Cursor State, Discovery Ring, Hand Gesture), model comparison table, quick drift fix, Grid Mode toggle, and tuning/desktop/interaction settings. |
+
+## Bundled Offline Models
+
+| Model File | Size | Purpose | Loader |
+| --- | ---: | --- | --- |
+| `models/face_landmarker.task` | `3,758,596` B | 478 facial/iris landmarks, blendshapes, 4×4 transform matrix | `tracking/face_tracker.py` |
+| `models/hand_landmarker.task` | `7,819,105` B | 21-point hand skeleton for gestures | `tracking/hand_tracker.py` |
+| `models/mobileone_s0_gaze.onnx` | `4,974,521` B | MobileOne-S0 Gaze360 neural gaze estimation | `tracking/gaze_estimator.py` |
+
+*(Downloaded locally by `setup.bat` and release CI; ignored in git via `models/*.task` and tracked/bundled via `config/paths.py`.)*
 
 ## Runtime Data & Logs
 
@@ -69,18 +81,18 @@ Writable state always resides outside the install directory:
 
 `main.py` enables Per-Monitor V2 DPI awareness and `HighDpiScaleFactorRoundingPolicy.PassThrough` before creating `QApplication`. `ScreenInfo` (`config/settings.py`) converts between:
 
-- **Normalized `[0, 1] × [0, 1]`** — internal calibration targets & regression outputs.
-- **Physical pixels** (e.g. `1920 × 1080`) — stabilizer, UIA boxes, click coordinates, error metrics, dashboard telemetry.
-- **Qt logical pixels** (e.g. `1536 × 864` at `125%` DPI) — Qt overlay and fullscreen window geometry, including negative origins for monitors left of primary.
+- **Normalized `[0, 1] × [0, 1]`** — internal calibration targets, drift correction, & regression outputs.
+- **Physical pixels** (e.g. `1920 × 1080`) — stabilizer, grid cells, UIA boxes, click coordinates, error metrics, dashboard telemetry.
+- **Qt logical pixels** (e.g. `1536 × 864` at `125%` DPI) — Qt overlays and fullscreen windows, including negative origins for monitors left of primary.
 
-Frames are passed **unflipped** into MediaPipe so anatomical left/right landmarks and blendshapes stay aligned; mirroring happens only during preview drawing and via explicit screen-facing sign conventions.
+Frames are passed **unflipped** into MediaPipe so anatomical left/right landmarks and blendshapes stay aligned; mirroring happens inside the preview renderer (`mirror_preview=True`) and inside MobileOne-S0 face cropping (`_crop_face_for_nn`).
 
 ## Extending Gaze Estimation (`GazeBackend`)
 
 1. Subclass `GazeBackend` in `tracking/gaze_estimator.py`.
-2. Implement `name`, `feature_names`, and `estimate(face, head_pose, eye_result) -> GazeFeatures`.
-3. Register via `register_gaze_backend("l2cs_net_v1", factory)`.
-4. Pass `backend_name="l2cs_net_v1"` to `TrackingPipeline`. (`onnxruntime` is already included in `requirements.txt` and standalone builds.)
+2. Implement `name`, `feature_names`, `estimate(face, head_pose, eye_result) -> GazeFeatures` (and optionally `reset()` / `close()`).
+3. Register via `register_gaze_backend("my_backend_v1", factory)`.
+4. Select it via `TrackingSettings.gaze_backend` or pass `backend_name` to `TrackingPipeline`.
 
 ## OS Input Safety Isolation
 

@@ -8,19 +8,19 @@ Short records explaining non-obvious design choices in EYE68.
 
 ## ADR-002: MediaPipe Tasks API over legacy `mp.solutions`
 - **Context:** `mediapipe 1.2.3` removes `mp.solutions` and exposes only `mediapipe.tasks`.
-- **Decision:** Use `vision.FaceLandmarker` (and `vision.HandLandmarker`) in `RunningMode.VIDEO` with bundled offline `.task` models.
+- **Decision:** Use `vision.FaceLandmarker` and `vision.HandLandmarker` in `RunningMode.VIDEO` with local offline `.task` models.
 
 ## ADR-003: Pass Unflipped Frames to MediaPipe
 - **Context:** Flipping before inference swaps left/right landmarks and mismatches `eyeBlinkLeft`/`eyeBlinkRight` blendshapes.
-- **Decision:** Keep inference unflipped; mirror only the preview display (`mirror_preview=True`) and apply explicit screen-facing sign conventions.
+- **Decision:** Keep MediaPipe inference unflipped; mirror only the preview display (`mirror_preview=True`) and inside `_crop_face_for_nn` for Gaze360 ONNX conventions.
 
 ## ADR-004: Plain JSON Serialization (No `pickle`)
 - **Context:** Profiles and settings are persisted and loaded automatically.
-- **Decision:** Use versioned JSON files exclusively — inspectable, safe from arbitrary code execution, and fast pure-NumPy inference (`18 µs`).
+- **Decision:** Use versioned JSON files exclusively (including RBF `KernelRidge` dual coefficients and `x_fit` arrays) — inspectable, safe from arbitrary code execution, and fast pure-NumPy inference.
 
 ## ADR-005: Compact Floating Layered Overlays
-- **Context:** Fullscreen `1920×1080` transparent ARGB windows waste DWM bandwidth.
-- **Decision:** Size `VirtualCursorOverlay` tightly around the cursor glow with a cached oversampled `QPixmap`, and bound `DiscoveryRingOverlay` tightly around the ring and detected element boxes.
+- **Context:** Updating fullscreen transparent ARGB surfaces unnecessarily wastes DWM bandwidth.
+- **Decision:** Size `VirtualCursorOverlay` tightly around the cursor glow with a cached oversampled `QPixmap`, bound `DiscoveryRingOverlay` tightly around the ring and detected boxes, and only show `GridOverlay` when Grid Mode is enabled.
 
 ## ADR-006: Target-Grouped Cross-Validation Alongside Held-Out Split
 - **Context:** Random frame splits leak adjacent frames from the same target and hide overfitting.
@@ -28,15 +28,15 @@ Short records explaining non-obvious design choices in EYE68.
 
 ## ADR-007: Strict OS Input Safety Isolation
 - **Context:** Gaze jitter should never hijack the user's real mouse pointer.
-- **Decision:** Keep cursor rendering independent from the Windows pointer at all times. Even after introducing Phase 2 click actions, isolate Win32 `SendInput` exclusively inside `interaction/click_executor.py` (enforced by static audit in `tests/test_overlay_and_safety.py`).
+- **Decision:** Keep cursor rendering independent from the Windows pointer at all times. Isolate Win32 `SendInput` exclusively inside `interaction/click_executor.py` (enforced by static audit in `tests/test_overlay_and_safety.py`).
 
 ## ADR-008: Per-User Writable Data in `%LOCALAPPDATA%\EYE68`
 - **Context:** Installed executables cannot safely write profiles, reports, or logs beside binaries.
-- **Decision:** Centralize bundle vs user-data paths in `config/paths.py` (`EYE68_DATA_DIR` override) and resolve models dynamically via `resolved_model_path()`.
+- **Decision:** Centralize bundle vs user-data paths in `config/paths.py` (`EYE68_DATA_DIR` override) and resolve models dynamically via `resolved_model_path()`, `resolved_hand_model_path()`, and `resolved_gaze_onnx_path()`.
 
 ## ADR-009: Nuitka Standalone + PyInstaller Fallback + `--self-test` Gate
 - **Context:** Bundling MediaPipe, OpenCV, scikit-learn, ONNX Runtime, and PySide6 is prone to native-DLL and hidden-import edge cases.
-- **Decision:** Try Nuitka standalone first, run `dist\EYE68\EYE68.exe --self-test --self-test-out dist\selftest.json`, and fall back automatically to PyInstaller (`packaging/eye68.spec`). Package with non-admin Inno Setup (`PrivilegesRequired=lowest`).
+- **Decision:** Try Nuitka standalone first (explicitly including `libmediapipe.dll`), run `dist\EYE68\EYE68.exe --self-test --self-test-out dist\selftest.json`, and fall back automatically to PyInstaller (`packaging/eye68.spec`). Package with non-admin Inno Setup (`PrivilegesRequired=lowest`).
 
 ## ADR-010: Single-Instance Guard, System Tray & Opt-In HKCU Auto-Start
 - **Context:** Relaunching desktop tools shouldn't fight over the webcam, and startup entries shouldn't require admin rights.
@@ -46,14 +46,22 @@ Short records explaining non-obvious design choices in EYE68.
 - **Context:** Users need an immediate stop even when another app has focus.
 - **Decision:** Register a modifier-required Win32 `RegisterHotKey` shortcut (default `Ctrl+Alt+Shift+E`) without installing low-level keyboard hooks.
 
-## ADR-012: Fixation-Lock Stabilization Over Heavy Low-Pass Smoothing
+## ADR-012: Jump-and-Park Fixation-Lock Over Heavy Low-Pass Smoothing
 - **Context:** Pure low-pass filtering forces a trade-off between micro-shaking during fixations and sluggish lag on saccades.
-- **Decision:** Add a fixation-lock state machine to `GazeStabilizer` (`filters/one_euro.py`) that holds the exact median anchor pixel (`0.00 px` shake) once gaze settles, unlocking only on deliberate shifts exceeding `fixation_lock_radius_px` for `fixation_break_ms` (widened by `element_break_multiplier` when snapped to a UI element).
+- **Decision:** Hold the exact anchor pixel (`0.00 px` shake) once settled; break lock only when rolling-median gaze (7-frame window, immune to spikes) leaves the lock radius, then perform a single deterministic cubic ease-out glide (`160 ms`) at 60 FPS and re-lock. Support `hold_ring_anchor()` and `snap_to_element()`.
 
 ## ADR-013: Share Single Webcam Stream & Stub Unused `matplotlib`
 - **Context:** Opening the webcam twice fails on Windows drivers, and `mediapipe 1.2.3` eagerly imports `matplotlib.pyplot` in `drawing_utils.py`.
 - **Decision:** Share `CameraCapture` between `TrackingPipeline` and `HandTrackerWorker` (throttling hand inference to `~15 Hz` when idle), and install a minimal placeholder module via `_ensure_mediapipe_drawing_stub()` only when `matplotlib` is excluded from standalone builds.
 
-## ADR-014: Isolate `SendInput` to `interaction/click_executor.py` (Phase 2)
-- **Context:** Adding opt-in hand-gesture clicking must not erode gaze-tracking safety guarantees.
-- **Decision:** Route all clicking exclusively through `ClickExecutor`, gated by `InteractionSettings.enable_click_actions` (toggleable in both dashboard and tray) and triggered only by explicit one-finger tap gestures — never by gaze alone.
+## ADR-014: Isolate `SendInput` & Guard Against Accidental Gesture Clicks
+- **Context:** Adding hand-gesture clicking must not erode gaze safety or produce accidental clicks right after pinching.
+- **Decision:** Route all clicking exclusively through `ClickExecutor` (opt-in toggle in dashboard & tray), require an explicit one-finger tap (never gaze alone), keep `pinch_repeat_hold_ms=0.0` (one element per deliberate pinch), and enforce `post_pinch_click_guard_ms=550.0` after both pinch press and release.
+
+## ADR-015: Hybrid MobileOne-S0 Gaze360 ONNX + MediaPipe Blendshapes + RBF KernelRidge + Drift Fix
+- **Context:** Geometric iris landmarks alone struggle under natural head turns, vertical eyelid motion, and lighting changes, while full recalibration takes ~25–40 seconds when posture shifts slightly.
+- **Decision:** Fuse MobileOne-S0 Gaze360 ONNX (`4.97 MB`, CPUExecutionProvider) with bounded Timm & Barth sub-pixel pupil refinement and MediaPipe `eyeLook*` blendshapes (`mobileone_hybrid_v1`, 19 features, auto-fallback to 15-feature `iris_landmark_v1`). Add `rbf_kernel_ridge` to regression comparison, surface a post-calibration error heatmap (`CalibrationResultDialog`), and add a 4-point `DriftCalibrationSession`.
+
+## ADR-016: Optional `R×C` Grid Mode & Batched UIA `FindAllBuildCache`
+- **Context:** Dense desktop apps and slight residual gaze inaccuracy make pixel-precise targeting harder than region selection; recursive per-node UIA RPCs are slow.
+- **Decision:** Add optional `GridOverlay` (`4×4` default, off by default, toggleable in dashboard/tray) selecting the cell with highest circle-rectangle overlap area (with border-flicker hysteresis), and upgrade `ElementDetector` to issue a single batched `FindAllBuildCache` per top-level window with optional full-cell `clip_rect` scanning and wrapper pruning.

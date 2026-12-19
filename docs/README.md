@@ -1,26 +1,27 @@
 # EYE68 Documentation
 
-Welcome to the documentation hub for **EYE68** — an offline Windows desktop application combining webcam eye-gaze tracking, fixation-lock stabilization, UI element discovery, and opt-in hand-gesture clicking.
+Welcome to the documentation hub for **EYE68** — an offline Windows desktop application combining **hybrid neural + landmark eye-gaze tracking** (MobileOne-S0 Gaze360 ONNX + MediaPipe), **Jump-and-Park fixation stabilization**, an optional **R×C Grid Mode**, a **batched UIA discovery ring**, and **opt-in hand-gesture clicking**.
 
-> **Quick link for reviewers:** Check **[UPDATES.md](./UPDATES.md)** for the concise, module-by-module log of what was **Added / Updated / Changed**, and **[CHANGELOG.md](../CHANGELOG.md)** for versioned release notes.
+> **Quick link for reviewers:** Check **[UPDATES.md](./UPDATES.md)** for the concise, module-by-module log of what was **Added / Updated / Changed** per commit, and **[CHANGELOG.md](../CHANGELOG.md)** for versioned release notes.
 
 ## Folder Structure
 
 ```text
 docs/
 ├── README.md                          # This navigation hub
-├── UPDATES.md                         # Added / Updated / Changed log (commit + working tree)
+├── UPDATES.md                         # Added / Updated / Changed log (per commit)
 ├── architecture/
-│   ├── OVERVIEW.md                    # System architecture, threads, DPI, paths, GazeBackend plugin
-│   ├── DECISIONS.md                   # Architecture Decision Records (ADRs 001–014)
-│   └── ROADMAP.md                     # Current limitations & Phase 2/3 roadmap
+│   ├── OVERVIEW.md                    # Pipeline diagram, threads, DPI, paths, GazeBackend, safety isolation
+│   ├── DECISIONS.md                   # Architecture Decision Records (ADRs 001–016)
+│   └── ROADMAP.md                     # Current status, known limitations & next phases
 ├── guides/
-│   ├── USER_GUIDE.md                  # Everyday usage: calibration, fixation-lock, gestures, tray & hotkey
-│   ├── DEVELOPMENT.md                 # Dev setup, CLI flags, tests (35 passed), benchmarks, conventions
-│   └── PACKAGING_AND_RELEASE.md       # Nuitka/PyInstaller builds, self-test findings, Inno Setup, release CI
+│   ├── USER_GUIDE.md                  # Everyday use: calibration, drift fix, grid mode, gestures, tray & hotkey
+│   ├── DEVELOPMENT.md                 # Dev setup, CLI flags, 52 tests, benchmarks, coding conventions
+│   └── PACKAGING_AND_RELEASE.md       # Nuitka/PyInstaller builds, self-test, Inno Setup, release CI
 └── reference/
-    ├── CALIBRATION_AND_MATH.md        # Landmarks, pose signs, regression, One Euro & Fixation-Lock math
-    └── INTERACTION_AND_GESTURES.md    # UIA discovery ring, hand gesture state machine, ClickExecutor safety
+    ├── CALIBRATION_AND_MATH.md        # Landmarks, sub-pixel pupil, MobileOne-S0 hybrid, regression, drift & Jump-and-Park
+    ├── INTERACTION_AND_GESTURES.md    # Batched UIA detector, open-hand move, pinch cycle, click isolation
+    └── GRID_MODE.md                   # Optional R×C grid overlay & circle-overlap cell selection
 ```
 
 ## Find What You Need
@@ -28,14 +29,15 @@ docs/
 | If you want to… | Start here |
 | --- | --- |
 | See what changed recently without reading diffs | [UPDATES.md](./UPDATES.md) · [CHANGELOG.md](../CHANGELOG.md) |
-| Calibrate, use gestures, tray icon, or hotkey | [guides/USER_GUIDE.md](./guides/USER_GUIDE.md) |
-| Understand threads, modules, DPI, or add `L2CS-Net` | [architecture/OVERVIEW.md](./architecture/OVERVIEW.md) |
-| Inspect eye/pose/regression/One Euro/fixation-lock math | [reference/CALIBRATION_AND_MATH.md](./reference/CALIBRATION_AND_MATH.md) |
-| Understand the discovery ring, pinch cycle, or click isolation | [reference/INTERACTION_AND_GESTURES.md](./reference/INTERACTION_AND_GESTURES.md) |
-| Set up a dev environment, run tests, or benchmark | [guides/DEVELOPMENT.md](./guides/DEVELOPMENT.md) |
-| Build `EYE68.exe` / `EYE68-Setup-x64.exe` or debug packaging | [guides/PACKAGING_AND_RELEASE.md](./guides/PACKAGING_AND_RELEASE.md) |
+| Calibrate, run quick drift fix, use Grid Mode, gestures, or hotkey | [guides/USER_GUIDE.md](./guides/USER_GUIDE.md) |
+| Understand threads, modules, DPI, paths, or custom gaze backends | [architecture/OVERVIEW.md](./architecture/OVERVIEW.md) |
+| Inspect eye/pose, MobileOne-S0 hybrid, regression, drift & smoothing math | [reference/CALIBRATION_AND_MATH.md](./reference/CALIBRATION_AND_MATH.md) |
+| Understand UIA `FindAllBuildCache`, open-hand move, pinch cycle, or click isolation | [reference/INTERACTION_AND_GESTURES.md](./reference/INTERACTION_AND_GESTURES.md) |
+| Understand R×C Grid Mode cell overlap & full-cell scanning | [reference/GRID_MODE.md](./reference/GRID_MODE.md) |
+| Set up a dev environment, run tests (`52 passed`), or benchmark | [guides/DEVELOPMENT.md](./guides/DEVELOPMENT.md) |
+| Build `EYE68.exe` / `EYE68-Setup-x64.exe` or review packaging findings | [guides/PACKAGING_AND_RELEASE.md](./guides/PACKAGING_AND_RELEASE.md) |
 | Learn *why* a technical decision was made | [architecture/DECISIONS.md](./architecture/DECISIONS.md) |
-| Check known limits or planned work | [architecture/ROADMAP.md](./architecture/ROADMAP.md) |
+| Check known limitations or roadmap phases | [architecture/ROADMAP.md](./architecture/ROADMAP.md) |
 
 ## Root Repository Documents
 
@@ -44,7 +46,7 @@ docs/
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — PR workflow, commit conventions, and doc-update policy
 - [SECURITY.md](../SECURITY.md) — Offline privacy, click-isolation guarantees, and vulnerability reporting
 - [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) — Community standards
-- [LICENSE](../LICENSE) · [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt) — Licensing & attributions
+- [LICENSE](../LICENSE) · [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt) — Licensing & third-party attributions
 
 ## Documentation Maintenance Checklist
 
