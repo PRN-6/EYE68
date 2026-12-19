@@ -295,6 +295,7 @@ class DashboardWindow(QMainWindow):
     profile_selected = Signal(str)
     profile_deleted = Signal(str)
     grid_mode_toggled = Signal(bool)
+    circle_visibility_toggled = Signal(bool)
     monitor_changed = Signal(str)
     startup_toggled = Signal(bool)
     hotkey_apply_requested = Signal(str)
@@ -455,7 +456,16 @@ class DashboardWindow(QMainWindow):
         self.btn_grid_mode.setChecked(self.settings.grid.enabled)
         self.btn_grid_mode.setToolTip("Divide screen into a grid and pick the cell with highest circle overlap area")
         self.btn_grid_mode.clicked.connect(self._on_grid_btn)
-        ctrl_layout.addWidget(self.btn_grid_mode, 2, 0, 1, 2)
+        ctrl_layout.addWidget(self.btn_grid_mode, 2, 0)
+
+        self.btn_show_circle = QPushButton(
+            "Circle: Visible" if self.settings.interaction.show_circle else "Circle: Hidden"
+        )
+        self.btn_show_circle.setCheckable(True)
+        self.btn_show_circle.setChecked(self.settings.interaction.show_circle)
+        self.btn_show_circle.setToolTip("Show or hide the outer dashed discovery/grid circle while keeping element boxes and numbers")
+        self.btn_show_circle.clicked.connect(self._on_circle_btn)
+        ctrl_layout.addWidget(self.btn_show_circle, 2, 1)
         left_col.addWidget(ctrl_group)
 
         # RIGHT: Tabs for Telemetry & Settings.
@@ -593,6 +603,8 @@ class DashboardWindow(QMainWindow):
         inf.addRow("", self.chk_subpixel_pupil)
         self.chk_discovery_ring = QCheckBox("Show discovery ring & detect screen elements")
         self.chk_discovery_ring.setChecked(self.settings.interaction.enable_discovery_ring)
+        self.chk_show_circle = QCheckBox("Show circle outline (uncheck to make circle invisible)")
+        self.chk_show_circle.setChecked(self.settings.interaction.show_circle)
         self.spn_ring_radius = QSpinBox()
         self.spn_ring_radius.setRange(60, 320)
         self.spn_ring_radius.setValue(int(self.settings.interaction.ring_radius_px))
@@ -600,17 +612,18 @@ class DashboardWindow(QMainWindow):
         self.spn_max_elements.setRange(10, 120)
         self.spn_max_elements.setSingleStep(5)
         self.spn_max_elements.setValue(int(self.settings.interaction.max_detected_elements))
-        self.chk_hand_gestures = QCheckBox("Enable hand gestures (pinch=cycle, 1-finger=click)")
+        self.chk_hand_gestures = QCheckBox("Enable hand gestures (pinch=cycle, 1-finger=click, 2-finger=double)")
         self.chk_hand_gestures.setChecked(self.settings.interaction.enable_hand_gestures)
         self.chk_click_actions = QCheckBox("Enable OS click / double-click actions")
         self.chk_click_actions.setChecked(self.settings.interaction.enable_click_actions)
-        for w in (self.chk_discovery_ring, self.chk_hand_gestures, self.chk_click_actions):
+        for w in (self.chk_discovery_ring, self.chk_show_circle, self.chk_hand_gestures, self.chk_click_actions):
             w.toggled.connect(self._on_tuning_changed)
         self.spn_ring_radius.valueChanged.connect(self._on_tuning_changed)
         self.spn_max_elements.valueChanged.connect(self._on_tuning_changed)
         inf.addRow("Ring radius (px):", self.spn_ring_radius)
         inf.addRow("Max elements in ring:", self.spn_max_elements)
         inf.addRow("", self.chk_discovery_ring)
+        inf.addRow("", self.chk_show_circle)
         inf.addRow("", self.chk_hand_gestures)
         inf.addRow("", self.chk_click_actions)
         tune_layout.addWidget(inter_group)
@@ -709,7 +722,7 @@ class DashboardWindow(QMainWindow):
         tune_layout.addWidget(desk_group)
 
         note = QLabel(
-            "Gaze tracking alone never moves the real mouse cursor. OS clicks fire only on an explicit one-finger tap when enabled (press Ctrl+Alt+Shift+E to stop immediately)."
+            "Gaze tracking alone never moves the real mouse cursor. OS clicks fire only on explicit 1-finger (click) or 2-finger (double-click) gestures when enabled (press Ctrl+Alt+Shift+E to stop immediately)."
         )
         note.setWordWrap(True)
         note.setStyleSheet("color: #7E8A9B; font-size: 11px; padding: 4px;")
@@ -974,6 +987,8 @@ class DashboardWindow(QMainWindow):
 
         self.settings.tracking.use_subpixel_pupil_refinement = self.chk_subpixel_pupil.isChecked()
         self.settings.interaction.enable_discovery_ring = self.chk_discovery_ring.isChecked()
+        self.settings.interaction.show_circle = self.chk_show_circle.isChecked()
+        self.set_show_circle_ui(self.settings.interaction.show_circle)
         self.settings.interaction.ring_radius_px = int(self.spn_ring_radius.value())
         self.settings.interaction.max_detected_elements = int(self.spn_max_elements.value())
         self.settings.interaction.enable_hand_gestures = self.chk_hand_gestures.isChecked()
@@ -1051,6 +1066,21 @@ class DashboardWindow(QMainWindow):
         self.chk_grid_enabled.blockSignals(True)
         self.chk_grid_enabled.setChecked(bool(enabled))
         self.chk_grid_enabled.blockSignals(False)
+
+    def _on_circle_btn(self, checked: bool) -> None:
+        self.settings.interaction.show_circle = bool(checked)
+        self.set_show_circle_ui(bool(checked))
+        self.circle_visibility_toggled.emit(bool(checked))
+        self.settings_changed.emit()
+
+    def set_show_circle_ui(self, visible: bool) -> None:
+        self.btn_show_circle.blockSignals(True)
+        self.btn_show_circle.setChecked(bool(visible))
+        self.btn_show_circle.setText("Circle: Visible" if visible else "Circle: Hidden")
+        self.btn_show_circle.blockSignals(False)
+        self.chk_show_circle.blockSignals(True)
+        self.chk_show_circle.setChecked(bool(visible))
+        self.chk_show_circle.blockSignals(False)
 
     def set_click_actions_checkbox(self, enabled: bool) -> None:
         self.chk_click_actions.blockSignals(True)

@@ -31,6 +31,7 @@ class DiscoveryRingOverlay(QWidget):
         )
         self._radius_phys: float = 140.0
         self._clip_rect_phys: tuple[int, int, int, int] | None = None
+        self._show_circle: bool = True
         self._elements: list[DetectedElement] = []
         self._selected_index: int = -1
         self._scanning: bool = False
@@ -64,6 +65,11 @@ class DiscoveryRingOverlay(QWidget):
         self.screen = screen
         if self._visible_state:
             self._update_geometry()
+            self.update()
+
+    def set_show_circle(self, visible: bool) -> None:
+        self._show_circle = bool(visible)
+        if self.isVisible():
             self.update()
 
     def clear(self) -> None:
@@ -206,21 +212,22 @@ class DiscoveryRingOverlay(QWidget):
         center = self._phys_to_local(self._center_phys[0], self._center_phys[1])
         r_log = self._radius_phys / max(0.5, self.screen.device_pixel_ratio)
 
-        if self._scanning:
-            pen = QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 145), 2.0, Qt.PenStyle.DashLine)
-            painter.setPen(pen)
-            painter.setBrush(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 14))
-            painter.drawEllipse(center, r_log, r_log)
-            # Rotating radar arc.
-            sweep_start = int((-now * 320.0) * 16.0)
-            arc_rect = QRectF(center.x() - r_log, center.y() - r_log, r_log * 2.0, r_log * 2.0)
-            painter.setPen(QPen(self.accent, 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            painter.drawArc(arc_rect, sweep_start, 75 * 16)
-        elif self._visible_state:
-            pen = QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 115), 1.6, Qt.PenStyle.DashLine)
-            painter.setPen(pen)
-            painter.setBrush(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 8))
-            painter.drawEllipse(center, r_log, r_log)
+        if self._show_circle:
+            if self._scanning:
+                pen = QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 145), 2.0, Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                painter.setBrush(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 14))
+                painter.drawEllipse(center, r_log, r_log)
+                # Rotating radar arc.
+                sweep_start = int((-now * 320.0) * 16.0)
+                arc_rect = QRectF(center.x() - r_log, center.y() - r_log, r_log * 2.0, r_log * 2.0)
+                painter.setPen(QPen(self.accent, 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawArc(arc_rect, sweep_start, 75 * 16)
+            elif self._visible_state:
+                pen = QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 115), 1.6, Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                painter.setBrush(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 8))
+                painter.drawEllipse(center, r_log, r_log)
 
         # Draw detected UI element boxes first, then non-overlapping number badges on top,
         # and finally the active selected element LAST so nothing overlaps or obscures it.
@@ -284,7 +291,7 @@ class DiscoveryRingOverlay(QWidget):
             short_name = (elem.name or elem.control_type).strip()
             if len(short_name) > 26:
                 short_name = short_name[:25] + "…"
-            lbl = f"{elem.element_id}/{len(self._elements)} • {short_name}  |  1-finger tap = click"
+            lbl = f"{elem.element_id}/{len(self._elements)} • {short_name}  |  1-finger=click  2-finger=double"
             lw = max(170.0, min(self.width() - 8.0, len(lbl) * 5.9 + 18.0))
             lx = max(2.0, min(center.x() - lw * 0.5, self.width() - lw - 2.0))
             ly = max(2.0, min(self.height() - 24.0, pill_base_y))

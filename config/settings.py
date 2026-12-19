@@ -224,6 +224,7 @@ class InteractionSettings:
 
     hand_model_path: str = ""
     enable_discovery_ring: bool = True
+    show_circle: bool = True
     ring_appear_delay_ms: float = 160.0
     ring_radius_px: int = 140
     max_detected_elements: int = 60
@@ -238,6 +239,8 @@ class InteractionSettings:
     pinch_repeat_hold_ms: float = 0.0  # 0 = strictly one element per deliberate pinch (no auto-cycling).
     post_pinch_click_guard_ms: float = 550.0
     one_finger_min_pinch_ratio: float = 0.56
+    finger_click_hold_frames: int = 5
+    finger_click_release_frames: int = 3
     one_finger_tap_velocity: float = 1.25
     one_finger_tap_delta: float = 0.19
     double_click_window_ms: float = 420.0
@@ -303,6 +306,7 @@ class GridSettings:
     cell_switch_dwell_ms: float = 220.0
     cursor_glide_ms: float = 420.0
     use_calibration_matching: bool = True
+    max_elements_per_cell: int = 80
 
 
 @dataclass

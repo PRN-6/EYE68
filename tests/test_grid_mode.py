@@ -292,6 +292,42 @@ def test_strict_grid_cell_ownership_excludes_neighbor_elements() -> None:
     assert [e.element_id for e in elems] == [1, 2, 3]
 
 
+def test_show_circle_toggle_hides_circles_and_roundtrips(tmp_path) -> None:
+    from PySide6.QtWidgets import QApplication
+    from overlay.discovery_overlay import DiscoveryRingOverlay
+
+    app = QApplication.instance() or QApplication([])
+    screen = _sample_screen()
+    g = GridOverlay(GridSettings(enabled=True, rows=4, cols=4), screen)
+    d = DiscoveryRingOverlay(screen)
+    try:
+        assert g._show_circle is True and d._show_circle is True
+        g.set_show_circle(False)
+        d.set_show_circle(False)
+        assert g._show_circle is False and d._show_circle is False
+        # Both widgets still paint cleanly without raising when circle outline is hidden.
+        g.update_state(0, 0.5, circle_phys=(240.0, 135.0, 140.0), is_steering=True)
+        d.update_state((240.0, 135.0), 140.0, [], -1, scanning=True)
+        from PySide6.QtGui import QImage
+
+        img_g = QImage(320, 200, QImage.Format.Format_ARGB32)
+        img_d = QImage(320, 200, QImage.Format.Format_ARGB32)
+        g.render(img_g)
+        d.render(img_d)
+    finally:
+        g.hide_overlay()
+        d.clear()
+        g.deleteLater()
+        d.deleteLater()
+        app.processEvents()
+
+    path = tmp_path / "settings.json"
+    s = AppSettings()
+    s.interaction.show_circle = False
+    s.save(path)
+    assert AppSettings.load(path).interaction.show_circle is False
+
+
 def test_grid_settings_roundtrip(tmp_path) -> None:
     path = tmp_path / "settings.json"
     s = AppSettings()

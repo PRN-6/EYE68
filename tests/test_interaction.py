@@ -96,53 +96,57 @@ def test_post_pinch_click_guard_prevents_accidental_click() -> None:
         pinch_hold_frames=1,
         pinch_cooldown_ms=100.0,
         post_pinch_click_guard_ms=500.0,
+        finger_click_hold_frames=2,
     )
     rec = GestureRecognizer(cfg)
     t = 0.0
     assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.PINCH_CYCLE
-    # Release rapidly into one-finger pose and flick downward inside 500 ms guard window.
-    t += 0.08
-    rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.25), t)
-    t += 0.04
-    rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.35), t)
-    t += 0.6
-    assert rec.flush_timers(t) is None
+    # Showing 1 finger briefly right after releasing pinch inside 500 ms guard MUST NOT click.
+    for _ in range(6):
+        t += 0.04
+        assert rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.25), t).event_type == GestureEventType.NONE
 
 
-def test_one_finger_single_and_double_click() -> None:
+def test_one_finger_single_click_and_two_finger_double_click_fire_once() -> None:
     cfg = InteractionSettings(
         one_finger_min_pinch_ratio=0.55,
-        one_finger_tap_velocity=1.1,
-        one_finger_tap_delta=0.18,
-        double_click_window_ms=400.0,
-        click_cooldown_ms=300.0,
+        finger_click_hold_frames=4,
+        finger_click_release_frames=2,
+        click_cooldown_ms=250.0,
     )
     rec = GestureRecognizer(cfg)
-    t = 0.0
-    # Neutral one-finger pose.
-    for _ in range(4):
-        assert rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.25), t).event_type == GestureEventType.NONE
-        t += 0.033
-    # Crisp downward tap.
-    assert rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.33), t).event_type == GestureEventType.NONE
-    # Wait past double-click window -> SINGLE_CLICK fires!
-    t += 0.45
-    ev = rec.flush_timers(t)
-    assert ev is not None and ev.event_type == GestureEventType.SINGLE_CLICK
+    one_finger = _hand_pose(pinch_dist=0.16, index_tip_y=0.25, others_curled=True)
+    two_fingers = _hand_pose(pinch_dist=0.16, index_tip_y=0.25, others_curled=True)
+    two_fingers[12] = (0.50, 0.25, 0.0)  # middle finger extended too
+    fist = _hand_pose(pinch_dist=0.12, index_tip_y=0.62, others_curled=True)
 
-    # Re-arm and perform double tap within 400 ms -> DOUBLE_CLICK fires!
-    t += 0.35
-    rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.25), t)
-    t += 0.033
-    rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.25), t)
-    t += 0.033
-    assert rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.34), t).event_type == GestureEventType.NONE
-    # Lift back up quickly, tap a second time!
-    t += 0.06
-    rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.24), t)
-    t += 0.06
-    ev2 = rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.34), t)
-    assert ev2.event_type == GestureEventType.DOUBLE_CLICK
+    t = 0.0
+    # Hold 1 finger -> SINGLE_CLICK fires EXACTLY ONCE on frame 4!
+    events = []
+    for _ in range(15):
+        t += 0.033
+        events.append(rec.update(one_finger, t).event_type)
+    assert events.count(GestureEventType.SINGLE_CLICK) == 1
+    assert events[3] == GestureEventType.SINGLE_CLICK
+    assert GestureEventType.DOUBLE_CLICK not in events
+
+    # Lower / close into fist to reset latch.
+    t += 0.10
+    rec.update(fist, t)
+    t += 0.10
+    rec.update(fist, t)
+
+    # Brief 1-finger transition (2 frames) into 2 fingers -> ONLY DOUBLE_CLICK fires once!
+    events2 = []
+    for _ in range(2):
+        t += 0.033
+        events2.append(rec.update(one_finger, t).event_type)
+    for _ in range(12):
+        t += 0.033
+        events2.append(rec.update(two_fingers, t).event_type)
+    assert GestureEventType.SINGLE_CLICK not in events2
+    assert events2.count(GestureEventType.DOUBLE_CLICK) == 1
+    assert events2[5] == GestureEventType.DOUBLE_CLICK
 
 
 def test_open_hand_gesture_unlocks_and_fist_locks_cleanly() -> None:

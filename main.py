@@ -264,11 +264,14 @@ class Eye68Controller(QObject):
         self.click_executor = ClickExecutor(enabled=self.settings.interaction.enable_click_actions)
         self.overlay = VirtualCursorOverlay(self.settings.overlay, self.screen_info)
         self.discovery_overlay = DiscoveryRingOverlay(self.screen_info, self.settings.overlay.color_hex)
+        self.discovery_overlay.set_show_circle(self.settings.interaction.show_circle)
         self.grid_overlay = GridOverlay(self.settings.grid, self.screen_info, self.settings.overlay.color_hex)
+        self.grid_overlay.set_show_circle(self.settings.interaction.show_circle)
         self.dashboard = DashboardWindow(self.settings, self.screen_info)
         self.tray = Eye68TrayIcon(self)
         self.tray.set_click_actions_checked(self.settings.interaction.enable_click_actions)
         self.tray.set_grid_mode_checked(self.settings.grid.enabled)
+        self.tray.set_circle_checked(self.settings.interaction.show_circle)
         self.hotkey = GlobalHotkeyManager(self._on_emergency_hotkey)
 
         # Discovery ring & element selection state (updated strictly on UI thread).
@@ -392,6 +395,7 @@ class Eye68Controller(QObject):
         self.dashboard.accuracy_test_requested.connect(self.start_accuracy_test)
         self.dashboard.overlay_toggled.connect(self._on_overlay_toggled)
         self.dashboard.grid_mode_toggled.connect(self._on_grid_mode_toggled)
+        self.dashboard.circle_visibility_toggled.connect(self._on_circle_visibility_toggled)
         self.dashboard.camera_changed.connect(self._on_camera_changed)
         self.dashboard.gaze_backend_changed.connect(self._on_gaze_backend_changed)
         self.dashboard.profile_selected.connect(self._on_profile_selected)
@@ -413,6 +417,7 @@ class Eye68Controller(QObject):
         self.tray.settings_requested.connect(self.dashboard.show_settings_tab)
         self.tray.toggle_overlay_requested.connect(self._tray_toggle_overlay)
         self.tray.toggle_grid_mode_requested.connect(self._on_grid_mode_toggled)
+        self.tray.toggle_circle_requested.connect(self._on_circle_visibility_toggled)
         self.tray.toggle_click_actions_requested.connect(self._tray_toggle_clicks)
         self.tray.exit_requested.connect(self.exit_app)
 
@@ -500,6 +505,15 @@ class Eye68Controller(QObject):
             self.grid_overlay.hide_overlay()
         self.settings.save()
 
+    def _on_circle_visibility_toggled(self, visible: bool) -> None:
+        flag = bool(visible)
+        self.settings.interaction.show_circle = flag
+        self.discovery_overlay.set_show_circle(flag)
+        self.grid_overlay.set_show_circle(flag)
+        self.dashboard.set_show_circle_ui(flag)
+        self.tray.set_circle_checked(flag)
+        self.settings.save()
+
     def _clear_discovery_ring(self) -> None:
         self._ring_active = False
         self._ring_scanning = False
@@ -521,6 +535,7 @@ class Eye68Controller(QObject):
         radius_override: float | None = None,
         clip_rect: tuple[int, int, int, int] | None = None,
         hold_anchor: bool = True,
+        max_elements_override: int | None = None,
     ) -> None:
         if not self.settings.interaction.enable_discovery_ring:
             return
@@ -561,12 +576,17 @@ class Eye68Controller(QObject):
             scanning=True,
             clip_rect_phys=self._ring_clip_rect_phys,
         )
+        max_el = (
+            int(max_elements_override)
+            if max_elements_override is not None
+            else int(self.settings.interaction.max_detected_elements)
+        )
         self.element_detector.request_scan(
             request_id=scan_id,
             center_x=center_x,
             center_y=center_y,
             radius_px=self._ring_radius_phys,
-            max_elements=int(self.settings.interaction.max_detected_elements),
+            max_elements=max_el,
             callback=_on_done,
             clip_rect=clip_rect,
         )
@@ -581,7 +601,8 @@ class Eye68Controller(QObject):
         if self.settings.grid.enabled and self._active_grid_cell is not None:
             cell = self._active_grid_cell
             cx, cy = cell.center_phys
-            # Always restrict Grid Mode scans strictly to elements inside THIS grid cell only!
+            # Always restrict Grid Mode scans strictly to elements inside THIS grid cell only,
+            # and never truncate dense cells at the legacy 12-item free-ring default!
             self._last_scanned_grid_cell_idx = cell.index
             self._trigger_discovery_scan(
                 cx,
@@ -589,6 +610,10 @@ class Eye68Controller(QObject):
                 radius_override=cell.enclosing_radius_phys,
                 clip_rect=cell.rect_tuple,
                 hold_anchor=hold_anchor,
+                max_elements_override=max(
+                    int(self.settings.interaction.max_detected_elements),
+                    int(self.settings.grid.max_elements_per_cell),
+                ),
             )
             return
         self._trigger_discovery_scan(fallback_x, fallback_y, hold_anchor=hold_anchor)
@@ -963,6 +988,9 @@ class Eye68Controller(QObject):
         grid_changed = grid_sig != self._last_grid_sig
         self._last_grid_sig = grid_sig
         self.tray.set_grid_mode_checked(bool(self.settings.grid.enabled))
+        self.tray.set_circle_checked(bool(self.settings.interaction.show_circle))
+        self.discovery_overlay.set_show_circle(bool(self.settings.interaction.show_circle))
+        self.grid_overlay.set_show_circle(bool(self.settings.interaction.show_circle))
         self.grid_overlay.update_config(self.settings.grid, self.screen_info)
         if grid_changed:
             self._active_grid_cell = None

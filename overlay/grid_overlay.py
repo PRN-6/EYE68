@@ -383,6 +383,7 @@ class GridOverlay(QWidget):
         self._overlap_frac: float = 0.0
         self._circle_phys: tuple[float, float, float] | None = None
         self._is_steering: bool = False
+        self._show_circle: bool = True
 
         self.setWindowTitle("EYE68 Grid Overlay")
         self.setWindowFlags(
@@ -443,6 +444,11 @@ class GridOverlay(QWidget):
             self.show()
         self.update()
 
+    def set_show_circle(self, visible: bool) -> None:
+        self._show_circle = bool(visible)
+        if self.isVisible():
+            self.update()
+
     def hide_overlay(self) -> None:
         if self.isVisible():
             self.hide()
@@ -468,18 +474,19 @@ class GridOverlay(QWidget):
             is_active = cell.index == self._active_index
 
             if is_active:
-                fill_a = 42 if self._is_steering else 26
+                fill_a = 24 if self._is_steering else 14
                 painter.setBrush(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), fill_a))
                 painter.setPen(QPen(self.accent, 2.8 if self._is_steering else 2.2))
                 painter.drawRect(rect.adjusted(1.0, 1.0, -1.0, -1.0))
 
-                # Complete enclosing circle around the selected grid cell.
-                cc = self._phys_to_local(*cell.center_phys)
-                cr = cell.enclosing_radius_phys / dpr
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                cpen = QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 110 if self._is_steering else 70), 1.4, Qt.PenStyle.DashLine)
-                painter.setPen(cpen)
-                painter.drawEllipse(cc, cr, cr)
+                if self._show_circle:
+                    # Complete enclosing circle around the selected grid cell.
+                    cc = self._phys_to_local(*cell.center_phys)
+                    cr = cell.enclosing_radius_phys / dpr
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    cpen = QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 110 if self._is_steering else 70), 1.4, Qt.PenStyle.DashLine)
+                    painter.setPen(cpen)
+                    painter.drawEllipse(cc, cr, cr)
             elif self.settings.show_grid_lines:
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), line_alpha), 1.0))
@@ -493,7 +500,7 @@ class GridOverlay(QWidget):
                 painter.drawText(rect.adjusted(8, 6, -6, -6), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, tag)
 
         # While actively steering, draw the live gaze overlap circle so user sees which cell covers most area.
-        if self._is_steering and self._circle_phys is not None:
+        if self._show_circle and self._is_steering and self._circle_phys is not None:
             gx, gy, gr = self._circle_phys
             gc = self._phys_to_local(gx, gy)
             gr_l = gr / dpr
