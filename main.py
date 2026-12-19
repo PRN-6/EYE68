@@ -32,8 +32,11 @@ from calibration.accuracy_test import (
 )
 from calibration.calibrator import (
     CalibrationProfile,
+    CalibrationResultDialog,
     CalibrationSession,
     CalibrationWindow,
+    DriftCalibrationSession,
+    TargetSampleBuffer,
     delete_profile,
     load_profile,
     save_profile,
@@ -266,6 +269,7 @@ class Eye68Controller(QObject):
         self._ring_active: bool = False
         self._ring_center_phys: tuple[float, float] = (0.0, 0.0)
         self._ring_scanning: bool = False
+        self._ring_pinned_until_ts: float = 0.0
         self._detected_elements: list[DetectedElement] = []
         self._selected_element_idx: int = -1
         self._cursor_phys: tuple[float, float] = (
@@ -350,9 +354,11 @@ class Eye68Controller(QObject):
         self.dashboard.start_requested.connect(self.start_tracking)
         self.dashboard.stop_requested.connect(self.stop_tracking)
         self.dashboard.calibrate_requested.connect(self.start_calibration)
+        self.dashboard.drift_fix_requested.connect(self.start_drift_fix)
         self.dashboard.accuracy_test_requested.connect(self.start_accuracy_test)
         self.dashboard.overlay_toggled.connect(self._on_overlay_toggled)
         self.dashboard.camera_changed.connect(self._on_camera_changed)
+        self.dashboard.gaze_backend_changed.connect(self._on_gaze_backend_changed)
         self.dashboard.profile_selected.connect(self._on_profile_selected)
         self.dashboard.profile_deleted.connect(self._on_profile_deleted)
         self.dashboard.monitor_changed.connect(self._on_monitor_changed)
@@ -440,6 +446,7 @@ class Eye68Controller(QObject):
         self._detected_elements = []
         self._selected_element_idx = -1
         self._active_scan_id = 0
+        self.pipeline.release_ring_hold()
         self.discovery_overlay.clear()
 
     def _trigger_discovery_scan(self, center_x: float, center_y: float) -> None:
@@ -451,8 +458,16 @@ class Eye68Controller(QObject):
         self._ring_active = True
         self._ring_scanning = True
         self._ring_center_phys = (float(center_x), float(center_y))
+        self._ring_pinned_until_ts = time.perf_counter() + 0.55
         self._detected_elements = []
         self._selected_element_idx = -1
+        # Pin cursor firmly at the ring center while scanning so it cannot jump away mid-scan.
+        self.pipeline.hold_ring_anchor(
+            center_x,
+            center_y,
+            float(self.settings.interaction.ring_radius_px),
+            time.perf_counter(),
+        )
 
         def _on_done(rid: int, elems: list[DetectedElement]) -> None:
             with self._scan_lock:
@@ -559,13 +574,22 @@ class Eye68Controller(QObject):
         self.dashboard.set_running_state(False, status_label)
         self.tray.set_running(False, status_label.title())
 
-    def start_calibration(self, grid_points: int, profile_name: str) -> None:
+    def start_calibration(
+        self,
+        grid_points: int,
+        profile_name: str,
+        *,
+        all_targets: list[tuple[float, float]] | None = None,
+        initial_buffers: list[TargetSampleBuffer] | None = None,
+        subset_target_ids: list[int] | None = None,
+    ) -> None:
         if not self.pipeline.is_running:
             self.start_tracking()
             if not self.pipeline.is_running:
                 return
         self.settings.calibration.grid_points = grid_points
         self.overlay.hide()
+        self._clear_discovery_ring()
 
         session = CalibrationSession(
             settings=self.settings.calibration,
@@ -574,15 +598,80 @@ class Eye68Controller(QObject):
             feature_names=self.pipeline.backend.feature_names,
             min_confidence=max(0.24, self.settings.tracking.min_gaze_confidence),
             profile_name=profile_name,
+            all_targets=all_targets,
+            initial_buffers=initial_buffers,
+            subset_target_ids=subset_target_ids,
         )
-        win = CalibrationWindow(session, target_screen=self.qscreen, accent_hex=self.settings.overlay.color_hex)
-        win.calibration_completed.connect(self._on_calibration_completed)
+        title = "EYE68 Weak-Point Retry" if subset_target_ids else "EYE68 Calibration"
+        win = CalibrationWindow(
+            session,
+            target_screen=self.qscreen,
+            accent_hex=self.settings.overlay.color_hex,
+            title_label=title,
+        )
+        win.calibration_completed.connect(lambda payload, sess=session: self._on_calibration_completed(payload, sess))
         win.calibration_failed.connect(self._on_calibration_failed)
         win.calibration_cancelled.connect(self._on_calibration_cancelled)
         self._cal_window = win
         win.start_calibration(time.perf_counter())
 
-    def _on_calibration_completed(self, profile: CalibrationProfile) -> None:
+    def start_drift_fix(self, num_points: int = 4) -> None:
+        prof = self.pipeline.profile
+        if prof is None:
+            self.dashboard.show_error(
+                "Not Calibrated",
+                "Run full calibration first before running Quick Drift Fix.",
+            )
+            return
+        if prof.backend_name != self.pipeline.backend.name:
+            self.dashboard.show_error(
+                "Backend Mismatch",
+                f"Active profile '{prof.name}' was calibrated with '{prof.backend_name}', "
+                f"but the current engine is '{self.pipeline.backend.name}'. Please recalibrate first.",
+            )
+            return
+        if not self.pipeline.is_running:
+            self.start_tracking()
+            if not self.pipeline.is_running:
+                return
+        self.overlay.hide()
+        self._clear_discovery_ring()
+        session = DriftCalibrationSession(
+            profile=prof,
+            screen=self.screen_info,
+            num_points=num_points,
+            min_confidence=max(0.22, self.settings.tracking.min_gaze_confidence),
+        )
+        win = CalibrationWindow(
+            session,
+            target_screen=self.qscreen,
+            accent_hex=self.settings.overlay.color_hex,
+            title_label=f"EYE68 Quick Drift Fix ({num_points}-pt)",
+        )
+        win.calibration_completed.connect(self._on_drift_completed)
+        win.calibration_failed.connect(self._on_calibration_failed)
+        win.calibration_cancelled.connect(self._on_calibration_cancelled)
+        self._cal_window = win
+        win.start_calibration(time.perf_counter())
+
+    def _on_drift_completed(self, session: DriftCalibrationSession) -> None:
+        self._cal_window = None
+        prof = session.profile
+        save_profile(prof, self.settings.profiles_dir)
+        self.pipeline.set_profile(prof)
+        self.dashboard.show_profile(prof)
+        QMessageBox.information(
+            self.dashboard,
+            "Quick Drift Fix Applied",
+            f"Updated drift offset for profile '{prof.name}'.\n\n"
+            f"Estimated corner error: {session.before_error_px:.1f} px → {session.after_error_px:.1f} px",
+        )
+
+    def _on_calibration_completed(
+        self,
+        profile: CalibrationProfile,
+        session: CalibrationSession,
+    ) -> None:
         self._cal_window = None
         save_profile(profile, self.settings.profiles_dir)
         self.settings.calibration.active_profile_name = profile.name
@@ -590,15 +679,37 @@ class Eye68Controller(QObject):
         self.pipeline.set_profile(profile)
         self.dashboard.refresh_profiles(select_name=profile.name)
         self.dashboard.show_profile(profile)
-        wm = profile.winner_metrics
-        QMessageBox.information(
-            self.dashboard,
-            "Calibration Complete",
-            f"Saved profile '{profile.name}' ({profile.grid_points}-point, {profile.total_samples} samples).\n\n"
-            f"Selected model: {wm.display_name}\n"
-            f"Held-out validation error: {wm.val_mean_px:.1f} px (p95: {wm.val_p95_px:.1f} px)\n"
-            f"Leave-target-out CV error: {wm.cv_mean_px:.1f} px (p95: {wm.cv_p95_px:.1f} px)",
-        )
+
+        dlg = CalibrationResultDialog(profile, parent=self.dashboard)
+        dlg.exec()
+        if dlg.chosen_action == CalibrationResultDialog.ACTION_RETRY_WEAK and dlg.weak_ids:
+            self.start_calibration(
+                grid_points=profile.grid_points,
+                profile_name=profile.name,
+                all_targets=session.all_targets,
+                initial_buffers=session.completed_buffers,
+                subset_target_ids=dlg.weak_ids,
+            )
+        elif dlg.chosen_action == CalibrationResultDialog.ACTION_RECALIBRATE_ALL:
+            self.start_calibration(grid_points=profile.grid_points, profile_name=profile.name)
+
+    def _on_gaze_backend_changed(self, requested: str) -> None:
+        self.settings.tracking.gaze_backend = requested
+        self.settings.save()
+        try:
+            active = self.pipeline.set_backend(requested)
+            logger.info("Switched gaze backend to '%s'", active)
+            prof = self.pipeline.profile
+            if prof is not None and prof.backend_name != active:
+                QMessageBox.information(
+                    self.dashboard,
+                    "Recalibration Needed",
+                    f"Switched gaze engine to '{active}'.\n\n"
+                    f"Active profile '{prof.name}' was trained on '{prof.backend_name}'. "
+                    "Click Calibrate / Recalibrate to train a matching profile for the new engine.",
+                )
+        except Exception as exc:
+            self.dashboard.show_error("Gaze Engine Error", str(exc))
 
     def _on_calibration_failed(self, message: str) -> None:
         self._cal_window = None
@@ -727,6 +838,16 @@ class Eye68Controller(QObject):
                 self._ring_scanning = False
                 self._detected_elements = elems
                 self._selected_element_idx = -1
+                # Re-pin cursor at the ring center right as scan completes so glancing at
+                # newly highlighted element boxes inside the ring never shifts the cursor.
+                self.pipeline.hold_ring_anchor(
+                    self._ring_center_phys[0],
+                    self._ring_center_phys[1],
+                    float(self.settings.interaction.ring_radius_px),
+                    now_ui,
+                )
+                self._ring_pinned_until_ts = now_ui + 0.55
+                self._cursor_phys = self._ring_center_phys
                 self.discovery_overlay.update_state(
                     center_phys=self._ring_center_phys,
                     radius_phys=float(self.settings.interaction.ring_radius_px),
@@ -779,7 +900,7 @@ class Eye68Controller(QObject):
             return
 
         stab = snap.stabilized if is_new_frame else self.pipeline.tick_fade(now_ui)
-        if not stab.is_element_locked:
+        if not stab.is_element_locked and not self._ring_active:
             self._cursor_phys = (stab.x, stab.y)
 
         # Manage discovery ring lifecycle automatically from fixation-lock state.
@@ -792,7 +913,7 @@ class Eye68Controller(QObject):
             elif self._ring_scanning:
                 # Animate radar sweep while scan is running.
                 self.discovery_overlay.update()
-        elif not stab.is_locked and self._ring_active:
+        elif not stab.is_locked and self._ring_active and now_ui >= self._ring_pinned_until_ts:
             self._clear_discovery_ring()
 
         # Keep click ripple animated smoothly even when ring itself is stationary.
@@ -800,8 +921,8 @@ class Eye68Controller(QObject):
             self.discovery_overlay.update()
 
         self.overlay.update_cursor_physical(
-            phys_x=self._cursor_phys[0] if stab.is_element_locked else stab.x,
-            phys_y=self._cursor_phys[1] if stab.is_element_locked else stab.y,
+            phys_x=self._cursor_phys[0] if (stab.is_element_locked or self._ring_active) else stab.x,
+            phys_y=self._cursor_phys[1] if (stab.is_element_locked or self._ring_active) else stab.y,
             fade_opacity=stab.opacity,
             is_frozen=stab.is_frozen,
         )
@@ -826,7 +947,7 @@ class Eye68Controller(QObject):
         self.element_detector.stop()
         self.discovery_overlay.clear()
         self.overlay.hide()
-        self.pipeline.stop()
+        self.pipeline.close()
         self.settings.save()
 
 

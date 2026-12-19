@@ -51,18 +51,19 @@ class TrackingPipeline:
         self,
         settings: AppSettings,
         screen: ScreenInfo,
-        backend_name: str = "iris_landmark_v1",
+        backend_name: str | None = None,
         on_camera_state: Callable[[CameraState, str], None] | None = None,
     ) -> None:
         self.settings = settings
         self.screen = screen
-        self.backend_name = backend_name
+        req_backend = backend_name if backend_name is not None else settings.tracking.gaze_backend
         self._on_camera_state = on_camera_state
 
         self._camera = CameraCapture(settings.camera, on_state_change=self._handle_camera_state)
         self._head_pose = HeadPoseEstimator()
         self._eye_tracker = EyeTracker(settings.tracking)
-        self._gaze_backend: GazeBackend = create_gaze_backend(backend_name, settings.tracking)
+        self._gaze_backend: GazeBackend = create_gaze_backend(req_backend, settings.tracking)
+        self.backend_name = self._gaze_backend.name
         self._stabilizer = GazeStabilizer(settings.filter, screen)
 
         self._lock = threading.Lock()
@@ -77,6 +78,25 @@ class TrackingPipeline:
     def backend(self) -> GazeBackend:
         return self._gaze_backend
 
+    def set_backend(self, requested_name: str) -> str:
+        """Swap gaze backend safely (restarts worker briefly if currently running)."""
+        was_running = self.is_running
+        if was_running:
+            self.stop()
+        old = self._gaze_backend
+        new_backend = create_gaze_backend(requested_name, self.settings.tracking)
+        old.close()
+        self._gaze_backend = new_backend
+        self.backend_name = new_backend.name
+        self._stabilizer.reset()
+        if was_running:
+            self.start()
+        return self.backend_name
+
+    def close(self) -> None:
+        self.stop()
+        self._gaze_backend.close()
+
     @property
     def camera(self) -> CameraCapture:
         return self._camera
@@ -85,6 +105,21 @@ class TrackingPipeline:
         ts = time.perf_counter() if timestamp is None else float(timestamp)
         with self._lock:
             return self._stabilizer.snap_to_element(phys_x, phys_y, ts)
+
+    def hold_ring_anchor(
+        self,
+        phys_x: float,
+        phys_y: float,
+        ring_radius_px: float,
+        timestamp: float | None = None,
+    ) -> StabilizedGaze:
+        ts = time.perf_counter() if timestamp is None else float(timestamp)
+        with self._lock:
+            return self._stabilizer.hold_ring_anchor(phys_x, phys_y, ring_radius_px, ts)
+
+    def release_ring_hold(self) -> None:
+        with self._lock:
+            self._stabilizer.release_ring_hold()
 
     def release_element_lock(self) -> None:
         with self._lock:
@@ -258,13 +293,18 @@ class TrackingPipeline:
                     eyes = self._eye_tracker.update(face, head_pose)
                     if eyes is not None:
                         features = self._gaze_backend.estimate(face, head_pose, eyes)
+                        nn_ms = float(features.details.get("nn_ms", 0.0))
+                        inference_ms += nn_ms
                         if features.is_blinking:
                             status_text = "Blink (frozen)"
                         elif features.is_occluded:
                             status_text = "Eye occluded"
                         elif features.is_valid:
                             raw_px = self._map_to_screen_px(features, profile, screen)
-                            status_text = "Tracking" if profile is not None else "Uncalibrated preview"
+                            if profile is not None and profile.backend_name == features.backend_name:
+                                status_text = "Tracking"
+                            else:
+                                status_text = "Uncalibrated preview"
                         else:
                             status_text = "Low confidence"
                     else:

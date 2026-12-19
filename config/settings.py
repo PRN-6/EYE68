@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 
+from config.paths import default_gaze_onnx_path as _resolve_default_gaze_onnx_path
 from config.paths import default_hand_model_path as _resolve_default_hand_model_path
 from config.paths import default_model_path as _resolve_default_model_path
 from config.paths import user_data_dir as _resolve_user_data_dir
@@ -33,6 +34,11 @@ def default_model_path() -> Path:
 def default_hand_model_path() -> Path:
     """Return the bundled offline MediaPipe Hand Landmarker model path."""
     return _resolve_default_hand_model_path()
+
+
+def default_gaze_onnx_path() -> Path:
+    """Return the bundled offline MobileOne-S0 Gaze360 ONNX model path."""
+    return _resolve_default_gaze_onnx_path()
 
 
 @dataclass(frozen=True)
@@ -159,6 +165,9 @@ class TrackingSettings:
     # Empty means resolve dynamically via config.paths.default_model_path() so dev and
     # compiled installs never retain stale paths across upgrades or folder moves.
     model_path: str = ""
+    gaze_backend: str = "auto"  # "auto" | "mobileone_hybrid_v1" | "iris_landmark_v1"
+    gaze_onnx_path: str = ""
+    use_subpixel_pupil_refinement: bool = True
     min_face_detection_confidence: float = 0.5
     min_face_presence_confidence: float = 0.5
     min_tracking_confidence: float = 0.5
@@ -174,6 +183,9 @@ class TrackingSettings:
 
     def resolved_model_path(self) -> Path:
         return Path(self.model_path) if self.model_path else default_model_path()
+
+    def resolved_gaze_onnx_path(self) -> Path:
+        return Path(self.gaze_onnx_path) if self.gaze_onnx_path else default_gaze_onnx_path()
 
 
 @dataclass
@@ -192,10 +204,15 @@ class FilterSettings:
     lost_fade_delay_ms: float = 150.0
     lost_fade_duration_ms: float = 350.0
     fixation_deadzone_px: float = 0.0
+    blink_to_move_enabled: bool = True
+    blink_move_min_distance_px: float = 80.0
+    blink_settle_frames: int = 4
     fixation_lock_enabled: bool = True
-    fixation_lock_radius_px: float = 95.0
-    fixation_break_ms: float = 140.0
-    fixation_settle_radius_px: float = 42.0
+    fixation_lock_radius_px: float = 120.0
+    fixation_break_ms: float = 200.0
+    fixation_median_window: int = 7
+    fixation_glide_ms: float = 160.0
+    fixation_settle_radius_px: float = 55.0
     fixation_settle_ms: float = 220.0
     element_break_multiplier: float = 1.85
 
@@ -229,7 +246,7 @@ class InteractionSettings:
 
 @dataclass
 class CalibrationSettings:
-    grid_points: int = 9  # 9, 16, or 25
+    grid_points: int = 16  # 9, 16, or 25
     margin_ratio: float = 0.06
     settle_duration_ms: float = 480.0
     sample_duration_ms: float = 950.0
@@ -237,6 +254,7 @@ class CalibrationSettings:
     target_samples_per_target: int = 28
     max_head_speed_deg_per_s: float = 20.0
     max_head_shift_per_s: float = 0.20
+    head_drift_warn_deg: float = 7.0
     mad_outlier_sigma: float = 2.5
     validation_fraction: float = 0.25
     randomize_order: bool = False

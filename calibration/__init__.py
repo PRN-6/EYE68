@@ -1,4 +1,4 @@
-"""EYE68 calibration, regression comparison, and gaze accuracy testing."""
+"""EYE68 calibration, regression comparison, drift correction, and gaze accuracy testing."""
 
 from calibration.accuracy_test import (
     AccuracyReport,
@@ -8,8 +8,12 @@ from calibration.accuracy_test import (
 )
 from calibration.calibrator import (
     CalibrationProfile,
+    CalibrationResultDialog,
     CalibrationSession,
     CalibrationState,
+    CalibrationWindow,
+    DriftCalibrationSession,
+    TargetSampleBuffer,
     delete_profile,
     generate_calibration_grid,
     list_profiles,
@@ -28,11 +32,15 @@ __all__ = [
     "AccuracyTargetResult",
     "AccuracyTestSession",
     "CalibrationProfile",
+    "CalibrationResultDialog",
     "CalibrationSession",
     "CalibrationState",
+    "CalibrationWindow",
+    "DriftCalibrationSession",
     "FittedGazeModel",
     "ModelMetrics",
     "RegressionComparison",
+    "TargetSampleBuffer",
     "compare_and_train_models",
     "delete_profile",
     "generate_calibration_grid",

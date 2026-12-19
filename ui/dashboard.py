@@ -287,9 +287,11 @@ class DashboardWindow(QMainWindow):
     start_requested = Signal()
     stop_requested = Signal()
     calibrate_requested = Signal(int, str)  # grid_points, profile_name
+    drift_fix_requested = Signal(int)  # num_points (4 or 1)
     accuracy_test_requested = Signal(str, int)  # condition_label, num_targets
     overlay_toggled = Signal(bool)
     camera_changed = Signal(int)
+    gaze_backend_changed = Signal(str)
     profile_selected = Signal(str)
     profile_deleted = Signal(str)
     monitor_changed = Signal(str)
@@ -403,6 +405,10 @@ class DashboardWindow(QMainWindow):
         self.btn_calibrate.setObjectName("accentOutline")
         self.btn_calibrate.clicked.connect(self._emit_calibrate)
 
+        self.btn_drift_fix = QPushButton("Quick Drift Fix (4-pt)")
+        self.btn_drift_fix.setToolTip("4-second corner offset correction without redoing full calibration")
+        self.btn_drift_fix.clicked.connect(lambda: self.drift_fix_requested.emit(4))
+
         self.btn_overlay = QPushButton(
             "Hide Virtual Cursor" if self.settings.overlay.enabled else "Show Virtual Cursor"
         )
@@ -432,8 +438,12 @@ class DashboardWindow(QMainWindow):
         cam_row.addWidget(self.cmb_camera, stretch=1)
         cam_row.addWidget(self.btn_refresh_cam)
         ctrl_layout.addLayout(cam_row, 1, 0, 1, 2)
-        ctrl_layout.addWidget(self.cmb_condition, 1, 2)
+        ctrl_layout.addWidget(self.btn_drift_fix, 1, 2)
         ctrl_layout.addWidget(self.btn_accuracy, 1, 3)
+        cond_row = QHBoxLayout()
+        cond_row.addWidget(QLabel("Accuracy condition label:"))
+        cond_row.addWidget(self.cmb_condition, stretch=1)
+        ctrl_layout.addLayout(cond_row, 2, 2, 1, 2)
         left_col.addWidget(ctrl_group)
 
         # RIGHT: Tabs for Telemetry & Settings.
@@ -526,6 +536,8 @@ class DashboardWindow(QMainWindow):
         self.spn_outlier_vel = self._dbl_spin(1000.0, 20000.0, 250.0, self.settings.filter.outlier_velocity_px_per_s, decimals=0)
         self.chk_blink_freeze = QCheckBox("Freeze cursor during blinks")
         self.chk_blink_freeze.setChecked(self.settings.filter.freeze_on_blink)
+        self.chk_blink_to_move = QCheckBox("Blink to move cursor (stays locked until next blink)")
+        self.chk_blink_to_move.setChecked(self.settings.filter.blink_to_move_enabled)
         self.chk_fix_lock = QCheckBox("Fixation-lock cursor (zero shake)")
         self.chk_fix_lock.setChecked(self.settings.filter.fixation_lock_enabled)
         self.spn_lock_radius = QSpinBox()
@@ -534,18 +546,35 @@ class DashboardWindow(QMainWindow):
         for w in (self.spn_min_cutoff, self.spn_beta, self.spn_d_cutoff, self.spn_outlier_vel, self.spn_lock_radius):
             w.valueChanged.connect(self._on_tuning_changed)
         self.chk_blink_freeze.toggled.connect(self._on_tuning_changed)
+        self.chk_blink_to_move.toggled.connect(self._on_tuning_changed)
         self.chk_fix_lock.toggled.connect(self._on_tuning_changed)
         ff.addRow("Min cutoff (Hz):", self.spn_min_cutoff)
         ff.addRow("Speed coeff (β):", self.spn_beta)
         ff.addRow("Derivative cutoff (Hz):", self.spn_d_cutoff)
         ff.addRow("Outlier vel. (px/s):", self.spn_outlier_vel)
         ff.addRow("Lock radius (px):", self.spn_lock_radius)
+        ff.addRow("", self.chk_blink_to_move)
         ff.addRow("", self.chk_fix_lock)
         ff.addRow("", self.chk_blink_freeze)
         tune_layout.addWidget(flt_group)
 
-        inter_group = QGroupBox("Element Discovery Ring & Hand Gestures")
+        inter_group = QGroupBox("Gaze Engine, Discovery Ring & Hand Gestures")
         inf = QFormLayout(inter_group)
+        self.cmb_backend = QComboBox()
+        self.cmb_backend.addItem("Auto (MobileOne ONNX + Iris)", "auto")
+        self.cmb_backend.addItem("MobileOne-S0 Hybrid (ONNX)", "mobileone_hybrid_v1")
+        self.cmb_backend.addItem("Iris + Blendshapes (fastest)", "iris_landmark_v1")
+        idx_b = self.cmb_backend.findData(self.settings.tracking.gaze_backend)
+        if idx_b >= 0:
+            self.cmb_backend.setCurrentIndex(idx_b)
+        self.cmb_backend.currentIndexChanged.connect(
+            lambda: self.gaze_backend_changed.emit(str(self.cmb_backend.currentData() or "auto"))
+        )
+        self.chk_subpixel_pupil = QCheckBox("Sub-pixel pupil center refinement (full-res ROI)")
+        self.chk_subpixel_pupil.setChecked(self.settings.tracking.use_subpixel_pupil_refinement)
+        self.chk_subpixel_pupil.toggled.connect(self._on_tuning_changed)
+        inf.addRow("Gaze engine:", self.cmb_backend)
+        inf.addRow("", self.chk_subpixel_pupil)
         self.chk_discovery_ring = QCheckBox("Show discovery ring & detect screen elements")
         self.chk_discovery_ring.setChecked(self.settings.interaction.enable_discovery_ring)
         self.spn_ring_radius = QSpinBox()
@@ -690,9 +719,14 @@ class DashboardWindow(QMainWindow):
 
     def show_profile(self, profile: CalibrationProfile | None) -> None:
         if profile is None:
-            self.lbl_cal_summary.setText("Uncalibrated — press Calibrate to train your personalized model.")
+            self.lbl_cal_summary.setText(
+                "⚠ UNCALIBRATED PREVIEW — no profile in %LOCALAPPDATA%\\EYE68\\profiles yet. "
+                "Click Calibrate / Recalibrate (16-pt) for steady, accurate tracking."
+            )
+            self.lbl_cal_summary.setStyleSheet("color: #FFB74D; font-weight: 600;")
             self.tbl_models.setRowCount(0)
             return
+        self.lbl_cal_summary.setStyleSheet("color: #C2CCD8; font-weight: 500;")
         wm = profile.winner_metrics
         dpr_note = ""
         if (
@@ -739,7 +773,9 @@ class DashboardWindow(QMainWindow):
     ) -> None:
         self.lbl_cam_fps.setText(f"{snapshot.camera_fps:5.1f} FPS")
         self.lbl_proc_fps.setText(f"{snapshot.processing_fps:5.1f} FPS")
-        self.lbl_latency.setText(f"{snapshot.latency_ms:5.1f} ms (inf: {snapshot.inference_ms:.1f} ms)")
+        nn_ms = float(snapshot.features.details.get("nn_ms", 0.0)) if snapshot.features else 0.0
+        extra = f" | nn: {nn_ms:.1f}" if nn_ms > 0.0 else ""
+        self.lbl_latency.setText(f"{snapshot.latency_ms:5.1f} ms (inf: {snapshot.inference_ms:.1f}{extra})")
 
         conf_pct = int(round((snapshot.features.confidence if snapshot.features else 0.0) * 100.0))
         self.bar_conf.setValue(max(0, min(100, conf_pct)))
@@ -776,7 +812,12 @@ class DashboardWindow(QMainWindow):
         if snapshot.stabilized.is_element_locked:
             self.lbl_cursor_mode.setText("SNAPPED ON ELEMENT")
         elif snapshot.stabilized.is_locked:
-            self.lbl_cursor_mode.setText("LOCKED (steady)")
+            if self.settings.filter.blink_to_move_enabled:
+                self.lbl_cursor_mode.setText("LOCKED (blink to move)")
+            else:
+                self.lbl_cursor_mode.setText("LOCKED (0 px shake)")
+        elif self.settings.filter.fixation_lock_enabled or self.settings.filter.blink_to_move_enabled:
+            self.lbl_cursor_mode.setText("GLIDING")
         else:
             self.lbl_cursor_mode.setText("MOVING")
         self.lbl_elements.setText(elements_text)
@@ -858,9 +899,11 @@ class DashboardWindow(QMainWindow):
         self.settings.filter.d_cutoff = float(self.spn_d_cutoff.value())
         self.settings.filter.outlier_velocity_px_per_s = float(self.spn_outlier_vel.value())
         self.settings.filter.freeze_on_blink = self.chk_blink_freeze.isChecked()
+        self.settings.filter.blink_to_move_enabled = self.chk_blink_to_move.isChecked()
         self.settings.filter.fixation_lock_enabled = self.chk_fix_lock.isChecked()
         self.settings.filter.fixation_lock_radius_px = float(self.spn_lock_radius.value())
 
+        self.settings.tracking.use_subpixel_pupil_refinement = self.chk_subpixel_pupil.isChecked()
         self.settings.interaction.enable_discovery_ring = self.chk_discovery_ring.isChecked()
         self.settings.interaction.ring_radius_px = int(self.spn_ring_radius.value())
         self.settings.interaction.enable_hand_gestures = self.chk_hand_gestures.isChecked()

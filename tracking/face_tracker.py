@@ -54,6 +54,7 @@ class FaceDetection:
     frame_height: int
     timestamp_sec: float
     inference_ms: float
+    frame_bgr: np.ndarray | None = None
 
     @property
     def has_iris_landmarks(self) -> bool:
@@ -138,6 +139,7 @@ class FaceTracker:
             frame_height=int(h),
             timestamp_sec=float(timestamp_sec),
             inference_ms=inference_ms,
+            frame_bgr=frame_bgr,
         )
 
     def close(self) -> None:

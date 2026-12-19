@@ -40,6 +40,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path models | Out-Null
           Invoke-WebRequest -Uri "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task" -OutFile "models\face_landmarker.task" -UseBasicParsing
           Invoke-WebRequest -Uri "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task" -OutFile "models\hand_landmarker.task" -UseBasicParsing
+          Invoke-WebRequest -Uri "https://github.com/yakhyo/gaze-estimation/releases/download/weights/mobileone_s0_gaze.onnx" -OutFile "models\mobileone_s0_gaze.onnx" -UseBasicParsing
           .\.venv\Scripts\python.exe assets\make_icon.py
 
       - name: Run unit tests

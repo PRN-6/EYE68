@@ -7,12 +7,15 @@ import math
 import numpy as np
 
 from config.settings import TrackingSettings
-from tracking.eye_tracker import LEFT_EYE_SPEC, RIGHT_EYE_SPEC, EyeTracker
+from tracking.eye_tracker import LEFT_EYE_SPEC, RIGHT_EYE_SPEC, EyeTracker, _refine_iris_center_subpixel
 from tracking.face_tracker import FaceDetection
 from tracking.gaze_estimator import (
+    HYBRID_NN_FEATURE_NAMES,
     GazeBackend,
     GazeFeatures,
     IrisLandmarkGazeBackend,
+    MobileOneGazeHybridBackend,
+    _decode_gaze360_bins,
     create_gaze_backend,
     register_gaze_backend,
 )
@@ -172,3 +175,88 @@ def test_gaze_backend_pluggable_interface() -> None:
     b = create_gaze_backend("dummy_l2cs_test", cfg)
     assert b.name == "dummy_l2cs_test"
     assert b.feature_names == ("yaw", "pitch")
+
+
+def test_eyelook_blendshapes_and_subpixel_pupil_refinement() -> None:
+    import cv2
+
+    cfg = TrackingSettings(use_subpixel_pupil_refinement=True)
+    hp_est = HeadPoseEstimator()
+    eye_tr = EyeTracker(cfg)
+
+    face = _make_synthetic_face(iris_shift_x_px=-5.0, iris_shift_y_px=2.0, ts=1.0)
+    # Looking screen-right & down: subject's RIGHT eye looks out, LEFT eye looks in.
+    bs = dict(face.blendshapes)
+    bs.update(
+        {
+            "eyeLookOutRight": 0.65,
+            "eyeLookInRight": 0.05,
+            "eyeLookInLeft": 0.60,
+            "eyeLookOutLeft": 0.05,
+            "eyeLookDownRight": 0.45,
+            "eyeLookUpRight": 0.05,
+            "eyeLookDownLeft": 0.45,
+            "eyeLookUpLeft": 0.05,
+        }
+    )
+    face_bs = FaceDetection(
+        landmarks_norm=face.landmarks_norm,
+        landmarks_px=face.landmarks_px,
+        blendshapes=bs,
+        transformation_matrix=face.transformation_matrix,
+        frame_width=face.frame_width,
+        frame_height=face.frame_height,
+        timestamp_sec=face.timestamp_sec,
+        inference_ms=face.inference_ms,
+    )
+    res = eye_tr.update(face_bs, hp_est.estimate(face_bs))
+    assert res is not None
+    assert res.fused_bs_look_x > 0.5
+    assert res.fused_bs_look_y > 0.35
+
+    # Sub-pixel dark-pupil refinement nudges slightly toward the true dark circle center (bounded <= 1.8 px).
+    canvas = np.full((120, 120, 3), 220, dtype=np.uint8)
+    cv2.circle(canvas, (62, 60), 10, (25, 25, 25), -1)
+    init = np.array([60.0, 60.0], dtype=np.float64)
+    refined = _refine_iris_center_subpixel(canvas, init, iris_diam=20.0, eye_width=52.0)
+    assert refined[0] > init[0]
+    assert np.linalg.norm(refined - init) <= 1.81
+
+
+def test_mobileone_hybrid_backend_and_bin_decoding() -> None:
+    idx_t = np.arange(90, dtype=np.float32)
+    y_logits = np.full((1, 90), -20.0, dtype=np.float32)
+    p_logits = np.full((1, 90), -20.0, dtype=np.float32)
+    # bin 45 => 45*4 - 180 = 0 deg; bin 50 => +20 deg.
+    y_logits[0, 50] = 20.0
+    p_logits[0, 45] = 20.0
+    yaw_r, pitch_r = _decode_gaze360_bins(y_logits, p_logits, idx_t)
+    assert math.isclose(math.degrees(yaw_r), 20.0, abs_tol=0.1)
+    assert math.isclose(math.degrees(pitch_r), 0.0, abs_tol=0.1)
+
+    cfg = TrackingSettings(gaze_backend="auto")
+    if cfg.resolved_gaze_onnx_path().is_file():
+        backend = create_gaze_backend("auto", cfg)
+        assert isinstance(backend, MobileOneGazeHybridBackend)
+        assert backend.feature_names == HYBRID_NN_FEATURE_NAMES
+        face = _make_synthetic_face(ts=2.0)
+        canvas = np.full((720, 1280, 3), 128, dtype=np.uint8)
+        face_img = FaceDetection(
+            landmarks_norm=face.landmarks_norm,
+            landmarks_px=face.landmarks_px,
+            blendshapes=face.blendshapes,
+            transformation_matrix=face.transformation_matrix,
+            frame_width=1280,
+            frame_height=720,
+            timestamp_sec=2.0,
+            inference_ms=8.0,
+            frame_bgr=canvas,
+        )
+        hp = HeadPoseEstimator().estimate(face_img)
+        er = EyeTracker(cfg).update(face_img, hp)
+        assert er is not None
+        gf = backend.estimate(face_img, hp, er)
+        assert gf.feature_vector.shape == (len(HYBRID_NN_FEATURE_NAMES),)
+        assert np.all(np.isfinite(gf.feature_vector))
+        assert gf.details["nn_ms"] > 0.0
+        backend.close()

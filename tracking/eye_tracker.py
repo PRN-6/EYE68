@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 
 from config.settings import TrackingSettings
@@ -37,6 +38,11 @@ RIGHT_EYE_SPEC = {
     "iris_center": 468,
     "iris_rim": (469, 470, 471, 472),
     "blink_blendshape": "eyeBlinkRight",
+    "look_in": "eyeLookInRight",
+    "look_out": "eyeLookOutRight",
+    "look_up": "eyeLookUpRight",
+    "look_down": "eyeLookDownRight",
+    "look_out_is_screen_right": True,
 }
 
 LEFT_EYE_SPEC = {
@@ -50,6 +56,11 @@ LEFT_EYE_SPEC = {
     "iris_center": 473,
     "iris_rim": (474, 475, 476, 477),
     "blink_blendshape": "eyeBlinkLeft",
+    "look_in": "eyeLookInLeft",
+    "look_out": "eyeLookOutLeft",
+    "look_up": "eyeLookUpLeft",
+    "look_down": "eyeLookDownLeft",
+    "look_out_is_screen_right": False,
 }
 
 
@@ -76,6 +87,10 @@ class EyeMetrics:
     is_blinking: bool
     is_occluded: bool
     confidence: float
+    bs_look_x: float = 0.0  # MediaPipe blendshape horizontal gaze (+ screen right)
+    bs_look_y: float = 0.0  # MediaPipe blendshape vertical gaze (+ down)
+    bs_look_up: float = 0.0
+    bs_look_down: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -93,10 +108,110 @@ class BinocularEyeResult:
     is_blinking: bool
     is_occluded: bool
     confidence: float
+    fused_bs_look_x: float = 0.0
+    fused_bs_look_y: float = 0.0
+    fused_bs_look_up: float = 0.0
+    fused_bs_look_down: float = 0.0
 
 
 def _clamp01(v: float) -> float:
     return min(max(v, 0.0), 1.0)
+
+
+def _refine_iris_center_subpixel(
+    frame_bgr: np.ndarray | None,
+    iris_center: np.ndarray,
+    iris_diam: float,
+    eye_width: float,
+) -> np.ndarray:
+    """Bounded Timm & Barth gradient-dot-product sub-pixel pupil center refinement.
+
+    Only applies a small conservative nudge (<= 1.8 px) blended with MediaPipe's iris
+    center so specular glare on eyeglasses cannot pull tracking off the iris.
+    """
+    if frame_bgr is None or eye_width < 28.0 or iris_diam < 6.0:
+        return iris_center
+
+    h, w = frame_bgr.shape[:2]
+    half = int(max(8, min(22, round(iris_diam * 0.90))))
+    cx_i, cy_i = int(round(iris_center[0])), int(round(iris_center[1]))
+    x1, y1 = max(0, cx_i - half), max(0, cy_i - half)
+    x2, y2 = min(w, cx_i + half + 1), min(h, cy_i + half + 1)
+    if (x2 - x1) < 11 or (y2 - y1) < 11:
+        return iris_center
+
+    roi_gray = cv2.cvtColor(frame_bgr[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
+    roi_gray = cv2.GaussianBlur(roi_gray, (3, 3), 0.7).astype(np.float32)
+
+    gx = cv2.Sobel(roi_gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(roi_gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag = np.hypot(gx, gy)
+    mag_max = float(mag.max())
+    if mag_max < 15.0:
+        return iris_center
+    # Threshold relative to peak edge gradient so clean sclera-iris rings always select properly
+    # even when the dark iris edge occupies < 20% of the ROI area.
+    mag_thresh = max(10.0, mag_max * 0.28)
+    mask = mag >= mag_thresh
+    if int(np.sum(mask)) < 8:
+        return iris_center
+
+    gxn = (gx[mask] / (mag[mask] + 1e-5))
+    gyn = (gy[mask] / (mag[mask] + 1e-5))
+    py_idx, px_idx = np.where(mask)
+    px_f = px_idx.astype(np.float32)
+    py_f = py_idx.astype(np.float32)
+
+    # Search integer offsets in [-3, 3] around MediaPipe's landmark center.
+    local_cx = float(iris_center[0] - x1)
+    local_cy = float(iris_center[1] - y1)
+    cand_offsets = np.arange(-3, 4, dtype=np.float32)
+    scores = np.zeros((7, 7), dtype=np.float32)
+    img_min = float(roi_gray.min())
+    img_span = max(float(roi_gray.max()) - img_min, 1.0)
+
+    for iy, dy in enumerate(cand_offsets):
+        cy_c = local_cy + dy
+        ciy = int(round(cy_c))
+        if not (0 <= ciy < roi_gray.shape[0]):
+            continue
+        for ix, dx in enumerate(cand_offsets):
+            cx_c = local_cx + dx
+            cix = int(round(cx_c))
+            if not (0 <= cix < roi_gray.shape[1]):
+                continue
+            rx = px_f - cx_c
+            ry = py_f - cy_c
+            rn = np.hypot(rx, ry) + 1e-4
+            dots = (rx / rn) * gxn + (ry / rn) * gyn
+            # Squared positive dot products weighted by darkness at candidate center.
+            dark_w = 1.0 - ((float(roi_gray[ciy, cix]) - img_min) / img_span)
+            scores[iy, ix] = float(np.mean(np.maximum(dots, 0.0) ** 2)) * (0.35 + 0.65 * dark_w)
+
+    bi, bj = np.unravel_index(int(np.argmax(scores)), scores.shape)
+    peak = float(scores[bi, bj])
+    if peak < 0.08:
+        return iris_center
+
+    # Parabolic sub-pixel interpolation around the best integer offset.
+    sub_x = float(cand_offsets[bj])
+    sub_y = float(cand_offsets[bi])
+    if 0 < bj < 6:
+        denom = scores[bi, bj - 1] - 2.0 * peak + scores[bi, bj + 1]
+        if abs(denom) > 1e-5:
+            sub_x += float(np.clip(0.5 * (scores[bi, bj - 1] - scores[bi, bj + 1]) / denom, -0.5, 0.5))
+    if 0 < bi < 6:
+        denom = scores[bi - 1, bj] - 2.0 * peak + scores[bi + 1, bj]
+        if abs(denom) > 1e-5:
+            sub_y += float(np.clip(0.5 * (scores[bi - 1, bj] - scores[bi + 1, bj]) / denom, -0.5, 0.5))
+
+    # Clamp maximum shift to 1.8 px and gently blend with MediaPipe's landmark center.
+    shift_norm = math.hypot(sub_x, sub_y)
+    if shift_norm > 1.8:
+        sub_x *= 1.8 / shift_norm
+        sub_y *= 1.8 / shift_norm
+
+    return iris_center + 0.35 * np.array([sub_x, sub_y], dtype=np.float64)
 
 
 def _compute_eye_metrics(
@@ -149,6 +264,18 @@ def _compute_eye_metrics(
     d1 = float(np.linalg.norm(iris_rim[0] - iris_rim[2]))
     d2 = float(np.linalg.norm(iris_rim[1] - iris_rim[3]))
     iris_diam = 0.5 * (d1 + d2)
+
+    # Blink hysteresis using both geometric EAR and MediaPipe blendshape probability.
+    blink_bs = float(face.blendshapes.get(spec["blink_blendshape"], 0.0))
+    if prev_blinking:
+        is_blinking = (ear < settings.blink_open_ear) or (blink_bs > settings.blink_blendshape_open)
+    else:
+        is_blinking = (ear < settings.blink_close_ear) or (blink_bs > settings.blink_blendshape_close)
+
+    # Optional bounded sub-pixel pupil center refinement on full-res eye ROI when eye is open.
+    if settings.use_subpixel_pupil_refinement and not is_blinking and face.frame_bgr is not None:
+        iris_center = _refine_iris_center_subpixel(face.frame_bgr, iris_center, iris_diam, eye_width)
+
     iris_width_ratio = iris_diam / safe_width
     iris_circularity = min(d1, d2) / max(d1, d2, 1e-4)
     center_disagreement = float(np.linalg.norm(iris_c_raw - rim_centroid)) / max(iris_diam, 1e-4)
@@ -161,6 +288,14 @@ def _compute_eye_metrics(
 
     rel_lid = iris_center - lid_center
     v_lid = float(np.dot(rel_lid, e_y)) / max(lid_height, safe_width * 0.14)
+
+    # MediaPipe CNN eyeLook* blendshapes (0 ms extra inference cost!).
+    bs_in = float(face.blendshapes.get(spec["look_in"], 0.0))
+    bs_out = float(face.blendshapes.get(spec["look_out"], 0.0))
+    bs_up = float(face.blendshapes.get(spec["look_up"], 0.0))
+    bs_down = float(face.blendshapes.get(spec["look_down"], 0.0))
+    bs_look_x = (bs_out - bs_in) if spec["look_out_is_screen_right"] else (bs_in - bs_out)
+    bs_look_y = bs_down - bs_up
 
     # Head-canonical 3D offset: de-rotate eye corners & iris using inverse face rotation.
     if inv_rot_mp is not None:
@@ -184,13 +319,6 @@ def _compute_eye_metrics(
     else:
         u_head3d = u_iris
         v_head3d = v_corner
-
-    # Blink hysteresis using both geometric EAR and MediaPipe blendshape probability.
-    blink_bs = float(face.blendshapes.get(spec["blink_blendshape"], 0.0))
-    if prev_blinking:
-        is_blinking = (ear < settings.blink_open_ear) or (blink_bs > settings.blink_blendshape_open)
-    else:
-        is_blinking = (ear < settings.blink_close_ear) or (blink_bs > settings.blink_blendshape_close)
 
     # Occlusion / sanity checks.
     bad_size = eye_width < 12.0 or eye_width > face.frame_width * 0.35
@@ -240,6 +368,10 @@ def _compute_eye_metrics(
         is_blinking=is_blinking,
         is_occluded=is_occluded,
         confidence=confidence,
+        bs_look_x=bs_look_x,
+        bs_look_y=bs_look_y,
+        bs_look_up=bs_up,
+        bs_look_down=bs_down,
     )
 
 
@@ -297,6 +429,10 @@ class EyeTracker:
             fused_v_lid = nw_l * left.v_lid + nw_r * right.v_lid
             fused_u_h3 = nw_l * left.u_head3d + nw_r * right.u_head3d
             fused_v_h3 = nw_l * left.v_head3d + nw_r * right.v_head3d
+            fused_bs_x = nw_l * left.bs_look_x + nw_r * right.bs_look_x
+            fused_bs_y = nw_l * left.bs_look_y + nw_r * right.bs_look_y
+            fused_bs_up = nw_l * left.bs_look_up + nw_r * right.bs_look_up
+            fused_bs_down = nw_l * left.bs_look_down + nw_r * right.bs_look_down
         else:
             nw_l = 0.5
             nw_r = 0.5
@@ -305,6 +441,10 @@ class EyeTracker:
             fused_v_lid = 0.5 * (left.v_lid + right.v_lid)
             fused_u_h3 = 0.5 * (left.u_head3d + right.u_head3d)
             fused_v_h3 = 0.5 * (left.v_head3d + right.v_head3d)
+            fused_bs_x = 0.5 * (left.bs_look_x + right.bs_look_x)
+            fused_bs_y = 0.5 * (left.bs_look_y + right.bs_look_y)
+            fused_bs_up = 0.5 * (left.bs_look_up + right.bs_look_up)
+            fused_bs_down = 0.5 * (left.bs_look_down + right.bs_look_down)
 
         # Extreme head pose degrades webcam gaze accuracy smoothly toward 0 confidence.
         yaw_factor = _clamp01(1.0 - max(0.0, abs(head_pose.yaw_deg) - 22.0) / max(8.0, self.settings.max_head_yaw_deg - 15.0))
@@ -338,4 +478,8 @@ class EyeTracker:
             is_blinking=is_blinking,
             is_occluded=is_occluded,
             confidence=confidence,
+            fused_bs_look_x=fused_bs_x,
+            fused_bs_look_y=fused_bs_y,
+            fused_bs_look_up=fused_bs_up,
+            fused_bs_look_down=fused_bs_down,
         )

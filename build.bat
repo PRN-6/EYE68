@@ -53,6 +53,7 @@ if exist "%MP_DLL%" set "MP_DLL_ARG=--include-data-files=%MP_DLL%=mediapipe\task
     --output-filename=EYE68.exe ^
     --include-data-files=models\face_landmarker.task=models\face_landmarker.task ^
     --include-data-files=models\hand_landmarker.task=models\hand_landmarker.task ^
+    --include-data-files=models\mobileone_s0_gaze.onnx=models\mobileone_s0_gaze.onnx ^
     --include-data-dir=assets=assets ^
     --include-data-files=THIRD_PARTY_NOTICES.txt=THIRD_PARTY_NOTICES.txt ^
     --include-data-files=LICENSE=LICENSE ^

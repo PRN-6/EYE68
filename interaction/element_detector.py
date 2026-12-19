@@ -85,14 +85,23 @@ def _rect_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> flo
     return inter / float(area_a + area_b - inter)
 
 
+def _contains_ratio(outer: tuple[int, int, int, int], inner: tuple[int, int, int, int]) -> float:
+    """Fraction of ``inner``'s area covered by ``outer``."""
+    ix1, iy1 = max(outer[0], inner[0]), max(outer[1], inner[1])
+    ix2, iy2 = min(outer[2], inner[2]), min(outer[3], inner[3])
+    iw, ih = max(0, ix2 - ix1), max(0, iy2 - iy1)
+    inner_area = max(1, (inner[2] - inner[0]) * (inner[3] - inner[1]))
+    return (iw * ih) / float(inner_area)
+
+
 def _dedupe_and_sort(
     raw_items: list[tuple[str, str, int, int, int, int]],
     cx: float,
     cy: float,
     max_elements: int,
 ) -> list[DetectedElement]:
-    """Deduplicate overlapping boxes (preferring tighter/innermost controls) and sort by distance."""
-    # Sort smallest area first so inner buttons win over enclosing containers.
+    """Deduplicate overlapping boxes and drop wrapper containers enclosing smaller controls."""
+    # Sort smallest area first so inner buttons/links win over enclosing containers.
     ordered = sorted(
         raw_items,
         key=lambda item: ((item[4] - item[2]) * (item[5] - item[3]), 0 if item[0] else 1),
@@ -100,14 +109,32 @@ def _dedupe_and_sort(
     kept: list[tuple[str, str, int, int, int, int]] = []
     for cand in ordered:
         rect = (cand[2], cand[3], cand[4], cand[5])
+        cand_area = max(1, (rect[2] - rect[0]) * (rect[3] - rect[1]))
         ccx, ccy = 0.5 * (rect[0] + rect[2]), 0.5 * (rect[1] + rect[3])
         dup = False
+        children_inside = 0
         for ex in kept:
             er = (ex[2], ex[3], ex[4], ex[5])
+            ex_area = max(1, (er[2] - er[0]) * (er[3] - er[1]))
             ecx, ecy = 0.5 * (er[0] + er[2]), 0.5 * (er[1] + er[3])
             if math.hypot(ccx - ecx, ccy - ecy) <= 10.0 or _rect_iou(rect, er) > 0.72:
                 dup = True
                 break
+            # Count smaller already-kept clickable elements sitting inside this candidate.
+            if cand_area > ex_area * 1.35 and _contains_ratio(rect, er) >= 0.80:
+                children_inside += 1
+        # Drop paragraph/bullet-list wrapper containers that hold multiple clickable items
+        # (or a single clickable child inside a much larger > 3x box).
+        if not dup and children_inside >= 2:
+            continue
+        if not dup and children_inside == 1:
+            largest_child_area = max(
+                (ex[4] - ex[2]) * (ex[5] - ex[3])
+                for ex in kept
+                if _contains_ratio(rect, (ex[2], ex[3], ex[4], ex[5])) >= 0.80
+            )
+            if cand_area > largest_child_area * 3.0:
+                continue
         if not dup:
             kept.append(cand)
 

@@ -56,6 +56,12 @@ if not exist "models\hand_landmarker.task" (
     if errorlevel 1 exit /b 1
 )
 
+if not exist "models\mobileone_s0_gaze.onnx" (
+    echo Downloading MobileOne-S0 Gaze360 ONNX model for hybrid neural gaze tracking ...
+    powershell -NoProfile -Command "Invoke-WebRequest -Uri 'https://github.com/yakhyo/gaze-estimation/releases/download/weights/mobileone_s0_gaze.onnx' -OutFile 'models\mobileone_s0_gaze.onnx' -UseBasicParsing"
+    if errorlevel 1 exit /b 1
+)
+
 if not exist "assets\eye68.ico" (
     ".venv\Scripts\python.exe" "assets\make_icon.py"
 )

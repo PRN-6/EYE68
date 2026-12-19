@@ -9,6 +9,7 @@ ROOT = Path(SPECPATH).resolve().parent
 datas = [
     (str(ROOT / "models" / "face_landmarker.task"), "models"),
     (str(ROOT / "models" / "hand_landmarker.task"), "models"),
+    (str(ROOT / "models" / "mobileone_s0_gaze.onnx"), "models"),
     (str(ROOT / "assets"), "assets"),
     (str(ROOT / "THIRD_PARTY_NOTICES.txt"), "."),
     (str(ROOT / "LICENSE"), "."),

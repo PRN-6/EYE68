@@ -48,3 +48,10 @@ Each component retains its own license and copyright notice.
 11. One Euro Filter Algorithm Reference
     Casiez, G., Roussel, N., & Vogel, D. (2012). "1€ Filter: A Simple Speed-based
     Low-pass Filter for Noisy Input in Interactive Systems." CHI '12.
+
+12. MobileOne-S0 Gaze360 ONNX Model (yakhyo/gaze-estimation) (MIT License)
+    Copyright (c) Yakhyokhuja Valikhujaev
+    https://github.com/yakhyo/gaze-estimation
+
+13. uiautomation & comtypes (Apache License 2.0 / MIT License)
+    Windows UI Automation element discovery support for the EYE68 discovery ring.

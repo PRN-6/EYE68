@@ -52,17 +52,23 @@ Write-Host "Upgrading pip and installing dependencies ..."
 
 # Download MediaPipe Face Landmarker task bundle once for offline operation.
 $ModelDir = "$RepoRoot\models"
-$ModelPath = "$ModelDir\face_landmarker.task"
 if (-not (Test-Path $ModelDir)) {
     New-Item -ItemType Directory -Force -Path $ModelDir | Out-Null
 }
-if (-not (Test-Path $ModelPath)) {
-    $Url = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task"
-    Write-Host "Downloading MediaPipe Face Landmarker model for offline use ..."
-    Invoke-WebRequest -Uri $Url -OutFile $ModelPath -UseBasicParsing
-    Write-Host "Saved model to $ModelPath"
-} else {
-    Write-Host "Model already present at $ModelPath"
+$Models = @(
+    @{ Name = "face_landmarker.task"; Url = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task" },
+    @{ Name = "hand_landmarker.task"; Url = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task" },
+    @{ Name = "mobileone_s0_gaze.onnx"; Url = "https://github.com/yakhyo/gaze-estimation/releases/download/weights/mobileone_s0_gaze.onnx" }
+)
+foreach ($m in $Models) {
+    $dest = Join-Path $ModelDir $m.Name
+    if (-not (Test-Path $dest)) {
+        Write-Host "Downloading $($m.Name) for offline use ..."
+        Invoke-WebRequest -Uri $m.Url -OutFile $dest -UseBasicParsing
+        Write-Host "Saved model to $dest"
+    } else {
+        Write-Host "Model already present at $dest"
+    }
 }
 
 if ($RunTests) {

@@ -51,6 +51,7 @@ def test_stabilizer_rejects_single_spike_but_accepts_confirmed_saccade() -> None
         outlier_velocity_px_per_s=5000.0,
         outlier_confirm_frames=2,
         outlier_confirm_radius_px=200.0,
+        blink_to_move_enabled=False,
         fixation_lock_enabled=False,
     )
     stab = GazeStabilizer(flt, screen)
@@ -86,6 +87,7 @@ def test_stabilizer_blink_freeze_and_lost_fade_and_clamping() -> None:
         freeze_on_blink=True,
         lost_fade_delay_ms=100.0,
         lost_fade_duration_ms=200.0,
+        blink_to_move_enabled=False,
         fixation_lock_enabled=False,
     )
     stab = GazeStabilizer(flt, screen)
@@ -115,11 +117,11 @@ def test_stabilizer_blink_freeze_and_lost_fade_and_clamping() -> None:
 def test_confidence_adaptive_smoothing_lowers_cutoff() -> None:
     screen = ScreenInfo.from_physical(1920, 1080, 1.0)
     s_high = GazeStabilizer(
-        FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8, fixation_lock_enabled=False),
+        FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8, blink_to_move_enabled=False, fixation_lock_enabled=False),
         screen,
     )
     s_low = GazeStabilizer(
-        FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8, fixation_lock_enabled=False),
+        FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8, blink_to_move_enabled=False, fixation_lock_enabled=False),
         screen,
     )
     s_high.update(900.0, 500.0, 1.0, 0.0)
@@ -132,11 +134,12 @@ def test_confidence_adaptive_smoothing_lowers_cutoff() -> None:
 def test_fixation_lock_eliminates_jitter_and_unlocks_on_gaze_shift() -> None:
     screen = ScreenInfo.from_physical(1920, 1080, 1.25)
     flt = FilterSettings(
+        blink_to_move_enabled=False,
         fixation_lock_enabled=True,
-        fixation_lock_radius_px=95.0,
-        fixation_break_ms=120.0,
-        fixation_settle_radius_px=40.0,
-        fixation_settle_ms=180.0,
+        fixation_lock_radius_px=120.0,
+        fixation_break_ms=200.0,
+        fixation_median_window=7,
+        fixation_glide_ms=160.0,
     )
     stab = GazeStabilizer(flt, screen)
     rng = np.random.default_rng(9)
@@ -144,29 +147,125 @@ def test_fixation_lock_eliminates_jitter_and_unlocks_on_gaze_shift() -> None:
     anchor = stab.update(800.0, 500.0, 0.9, t)
     assert anchor.is_locked is True
 
-    # Heavy +-45 px jitter inside lock radius must yield ZERO cursor shake (0.00 px movement!).
-    for _ in range(25):
+    # Heavy +-130 px raw webcam noise AND occasional wild spikes must produce ZERO (0.00 px) shake!
+    for i in range(40):
         t += 0.033
-        out = stab.update(800.0 + rng.uniform(-45, 45), 500.0 + rng.uniform(-45, 45), 0.9, t)
+        if i in (5, 18, 29):
+            out = stab.update(1300.0, 200.0, 0.9, t)  # isolated spike
+        else:
+            out = stab.update(800.0 + rng.uniform(-110, 110), 500.0 + rng.uniform(-110, 110), 0.9, t)
         assert out.is_locked is True
         assert out.x == anchor.x and out.y == anchor.y
 
-    # Look clearly away to (1500, 300) and hold: cursor unlocks, glides, and re-locks steadily.
-    moved = False
-    for _ in range(30):
+    # Look clearly away to (1500, 300) and hold: cursor glides cleanly once and re-locks dead-still!
+    saw_glide = False
+    for _ in range(35):
         t += 0.033
-        out = stab.update(1500.0 + rng.uniform(-8, 8), 300.0 + rng.uniform(-8, 8), 0.9, t)
+        out = stab.update(1500.0 + rng.uniform(-18, 18), 300.0 + rng.uniform(-18, 18), 0.9, t)
         if not out.is_locked:
-            moved = True
-    assert moved is True
+            saw_glide = True
+    assert saw_glide is True
     assert out.is_locked is True
-    assert math.hypot(out.x - 1500.0, out.y - 300.0) < 35.0
+    assert math.hypot(out.x - 1500.0, out.y - 300.0) < 25.0
+
+    # Once parked at (1500, 300), confirm 0.00 px shake for 10 more noisy frames.
+    parked = (out.x, out.y)
+    for _ in range(10):
+        t += 0.033
+        out2 = stab.update(1500.0 + rng.uniform(-75, 75), 300.0 + rng.uniform(-75, 75), 0.9, t)
+        assert out2.is_locked is True
+        assert (out2.x, out2.y) == parked
 
     # Snap to UI element holds exact element center with stronger break resistance.
     snapped = stab.snap_to_element(1520.0, 310.0, t)
     assert snapped.is_element_locked is True
     assert (snapped.x, snapped.y) == (1520.0, 310.0)
     t += 0.033
-    held = stab.update(1640.0, 310.0, 0.9, t)  # 120 px away (< 1.85 * 95 = 175 px)
+    held = stab.update(1690.0, 310.0, 0.9, t)  # 170 px away (< 1.85 * 120 = 222 px)
     assert held.is_element_locked is True
     assert (held.x, held.y) == (1520.0, 310.0)
+
+
+def test_ring_hold_prevents_post_scan_cursor_jump() -> None:
+    screen = ScreenInfo.from_physical(1920, 1080, 1.25)
+    flt = FilterSettings(
+        blink_to_move_enabled=False,
+        fixation_lock_enabled=True,
+        fixation_lock_radius_px=120.0,
+        fixation_break_ms=200.0,
+        fixation_median_window=7,
+        fixation_glide_ms=160.0,
+    )
+    stab = GazeStabilizer(flt, screen)
+    t = 0.0
+    stab.update(900.0, 500.0, 0.9, t)
+    # Activate discovery ring hold (radius 140 px -> hold threshold max(222, 215) = 222 px, hold 380 ms).
+    stab.hold_ring_anchor(900.0, 500.0, 140.0, t)
+
+    # User looks around at element boxes near the edge of the 140 px ring (180 px away!).
+    # Cursor MUST stay pinned at (900, 500) and NOT jump away after scanning!
+    for _ in range(25):
+        t += 0.033
+        out = stab.update(1080.0, 500.0, 0.9, t)
+        assert out.is_locked is True
+        assert (out.x, out.y) == (900.0, 500.0)
+
+    # Looking far outside the ring (500 px away) and holding > 380 ms unlocks & glides smoothly.
+    unlocked = False
+    for _ in range(30):
+        t += 0.033
+        out = stab.update(1400.0, 500.0, 0.9, t)
+        if not out.is_locked:
+            unlocked = True
+    assert unlocked is True
+    assert out.x > 1300.0
+
+
+def test_blink_to_move_stays_locked_and_jumps_only_on_blink() -> None:
+    screen = ScreenInfo.from_physical(1920, 1080, 1.25)
+    flt = FilterSettings(
+        blink_to_move_enabled=True,
+        blink_move_min_distance_px=80.0,
+        blink_settle_frames=4,
+        fixation_glide_ms=150.0,
+        freeze_on_blink=True,
+    )
+    stab = GazeStabilizer(flt, screen)
+    t = 0.0
+    start = stab.update(400.0, 300.0, 0.9, t)
+    assert start.is_locked is True
+    assert (start.x, start.y) == (400.0, 300.0)
+
+    # Looking completely across the screen WITHOUT blinking must NOT move the cursor at all!
+    for _ in range(40):
+        t += 0.033
+        out = stab.update(1500.0, 800.0, 0.9, t)
+        assert out.is_locked is True
+        assert (out.x, out.y) == (400.0, 300.0)
+
+    # Now blink while looking at (1500, 800)!
+    t += 0.033
+    b = stab.update(1500.0, 800.0, 0.0, t, is_blinking=True)
+    assert b.is_frozen is True
+    assert (b.x, b.y) == (400.0, 300.0)
+
+    # Reopen eyes: cursor glides smoothly straight to (1500, 800) and parks dead-still!
+    saw_glide = False
+    for _ in range(18):
+        t += 0.033
+        out = stab.update(1500.0, 800.0, 0.9, t)
+        if not out.is_locked:
+            saw_glide = True
+    assert saw_glide is True
+    assert out.is_locked is True
+    assert math.hypot(out.x - 1500.0, out.y - 800.0) < 2.0
+
+    # Blinking right at the same spot (< 80 px away) does NOT disturb the locked cursor or element.
+    stab.snap_to_element(1510.0, 805.0, t)
+    t += 0.033
+    stab.update(1510.0, 805.0, 0.0, t, is_blinking=True)
+    for _ in range(10):
+        t += 0.033
+        same = stab.update(1530.0, 815.0, 0.9, t)
+        assert same.is_element_locked is True
+        assert (same.x, same.y) == (1510.0, 805.0)

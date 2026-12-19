@@ -2,6 +2,7 @@
 
 from config.paths import (
     app_icon_path,
+    default_gaze_onnx_path,
     default_hand_model_path,
     is_compiled,
     notices_path,
@@ -21,6 +22,7 @@ from config.settings import (
     ScreenInfo,
     TrackingSettings,
     default_data_dir,
+    default_gaze_onnx_path,
     default_model_path,
     project_root,
 )
@@ -39,6 +41,7 @@ __all__ = [
     "TrackingSettings",
     "app_icon_path",
     "default_data_dir",
+    "default_gaze_onnx_path",
     "default_hand_model_path",
     "default_model_path",
     "is_compiled",

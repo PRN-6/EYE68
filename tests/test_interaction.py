@@ -41,6 +41,7 @@ def test_element_dedupe_prefers_innermost_and_sorts_by_distance() -> None:
         ("Container", "Tab", 450, 450, 560, 520),  # outer box overlapping button
         ("OK", "Button", 460, 460, 550, 510),  # smaller inner button
         ("Cancel", "Button", 600, 460, 680, 510),  # farther right
+        ("Bullet row", "ListItem", 440, 440, 700, 530),  # wide wrapper enclosing BOTH buttons
     ]
     elems = _dedupe_and_sort(raw, cx=500, cy=485, max_elements=10)
     assert len(elems) == 2

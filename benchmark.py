@@ -50,7 +50,9 @@ def _bench_regression_and_filter(screen: ScreenInfo) -> dict[str, Any]:
                 pitch = rng.normal(0.0, 0.05)
                 u = (tx - 0.5) * 0.22 - yaw * 0.25 + rng.normal(0.0, 0.004)
                 v = (ty - 0.5) * 0.16 + pitch * 0.25 + 0.04 * (u ** 2) + rng.normal(0.0, 0.004)
-                feats.append([u, v, v, u, v, yaw, pitch, 0.0, 0.0, 0.0, 0.0])
+                bs_x = (tx - 0.5) * 0.7 + rng.normal(0.0, 0.02)
+                bs_y = (ty - 0.5) * 0.7 + rng.normal(0.0, 0.02)
+                feats.append([u, v, v, u, v, bs_x, bs_y, max(0.0, -bs_y), max(0.0, bs_y), yaw, pitch, 0.0, 0.0, 0.0, 0.0])
                 targets.append([tx, ty])
                 tids.append(tid)
             tid += 1

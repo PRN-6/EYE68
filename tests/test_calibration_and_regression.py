@@ -9,12 +9,13 @@ from calibration.accuracy_test import AccuracyTestSession
 from calibration.calibrator import (
     CalibrationSession,
     CalibrationState,
+    DriftCalibrationSession,
     generate_calibration_grid,
     load_profile,
     mad_filter_samples,
     save_profile,
 )
-from calibration.regression import compare_and_train_models
+from calibration.regression import FittedGazeModel, compare_and_train_models
 from config.settings import CalibrationSettings, ScreenInfo
 from tracking.gaze_estimator import IRIS_FEATURE_NAMES, GazeFeatures
 from tracking.head_pose import HeadPose
@@ -32,10 +33,13 @@ def _synth_dataset(grid_points: int, seed: int = 42, head_motion: bool = True):
             cx = rng.normal(0.0, 0.03 if head_motion else 0.0)
             cy = rng.normal(0.0, 0.02 if head_motion else 0.0)
             scale = rng.normal(0.0, 0.01 if head_motion else 0.0)
-            # True physical relationship with slight barrel nonlinearity + head-pose coupling.
             u = (tx - 0.5) * 0.24 - 0.22 * yaw + 0.15 * cx + 0.03 * ((tx - 0.5) ** 2) + rng.normal(0.0, 0.0025)
             v = (ty - 0.5) * 0.18 + 0.20 * pitch + 0.12 * cy + 0.025 * ((ty - 0.5) ** 2) + rng.normal(0.0, 0.0025)
-            rows.append([u, v, v, u, v, yaw, pitch, roll, cx, cy, scale])
+            bs_x = (tx - 0.5) * 0.8 + rng.normal(0.0, 0.02)
+            bs_y = (ty - 0.5) * 0.8 + rng.normal(0.0, 0.02)
+            bs_up = max(0.0, -bs_y)
+            bs_dn = max(0.0, bs_y)
+            rows.append([u, v, v, u, v, bs_x, bs_y, bs_up, bs_dn, yaw, pitch, roll, cx, cy, scale])
             ys.append([tx, ty])
             tids.append(tid)
     return np.asarray(rows), np.asarray(ys), np.asarray(tids)
@@ -67,20 +71,39 @@ def test_regression_comparison_handles_head_motion_and_serializes_json() -> None
     X, y, tids = _synth_dataset(16, head_motion=True)
     comp = compare_and_train_models(X, y, tids, IRIS_FEATURE_NAMES, screen, validation_fraction=0.25)
     names = {m.model_name for m in comp.metrics}
-    assert {"polynomial_deg2", "ridge_linear", "poly_ridge_pose"} == names
-    # With head movement, pose-compensated Ridge model must dramatically outperform gaze-only polynomial!
+    assert {
+        "polynomial_deg2",
+        "ridge_gaze_only",
+        "ridge_linear",
+        "poly_ridge_pose",
+        "rbf_kernel_ridge",
+    } == names
     poly_m = next(m for m in comp.metrics if m.model_name == "polynomial_deg2")
     assert comp.winner_metrics.cv_mean_px < poly_m.cv_mean_px
     assert comp.winner_metrics.val_mean_px < 45.0
+    assert len(comp.cv_per_target_px) == 16
 
-    # Pure JSON roundtrip produces identical predictions.
+    # Pure JSON roundtrip produces identical predictions (including RBF x_fit/gamma if chosen).
     d = comp.winner_model.to_dict()
-    from calibration.regression import FittedGazeModel
-
     restored = FittedGazeModel.from_dict(d)
     p1 = comp.winner_model.predict_norm_batch(X[:10])
     p2 = restored.predict_norm_batch(X[:10])
     np.testing.assert_allclose(p1, p2, atol=1e-10)
+
+
+def test_rbf_kernel_ridge_roundtrip_and_drift_correction() -> None:
+    screen = ScreenInfo.from_physical(1920, 1080, 1.25)
+    X, y, tids = _synth_dataset(16, head_motion=False)
+    comp = compare_and_train_models(X, y, tids, IRIS_FEATURE_NAMES, screen, validation_fraction=0.25)
+    model = comp.winner_model
+    # Inject artificial constant drift into targets and verify fast drift correction recovers accuracy.
+    base_pred = model.predict_raw_norm_batch(X[:40])
+    shifted_true = np.clip(base_pred + np.array([[0.09, -0.06]]), 0.0, 1.0)
+    before_e, after_e = model.apply_drift_correction(base_pred, shifted_true)
+    assert after_e < before_e * 0.25
+    restored = FittedGazeModel.from_dict(model.to_dict())
+    assert restored.drift_offset_x == pytest.approx(model.drift_offset_x)
+    assert restored.drift_offset_y == pytest.approx(model.drift_offset_y)
 
 
 def test_calibration_session_rejects_bad_samples_and_saves_profile(tmp_path) -> None:
@@ -92,16 +115,17 @@ def test_calibration_session_rejects_bad_samples_and_saves_profile(tmp_path) -> 
         min_samples_per_target=6,
         target_samples_per_target=8,
         max_head_speed_deg_per_s=15.0,
+        head_drift_warn_deg=6.0,
     )
     sess = CalibrationSession(cfg, screen, "iris_landmark_v1", IRIS_FEATURE_NAMES, profile_name="tester")
     ts = 0.0
     sess.start(ts)
 
-    def make_pose(ang_speed: float = 0.0) -> HeadPose:
-        return HeadPose(0, 0, 0, 0, 0, 50, 0.5, 0.5, 0.12, ang_speed, 0.0, "matrix", np.eye(3))
+    def make_pose(ang_speed: float = 0.0, yaw: float = 0.0) -> HeadPose:
+        return HeadPose(yaw, 0, 0, 0, 0, 50, 0.5, 0.5, 0.12, ang_speed, 0.0, "matrix", np.eye(3))
 
     def make_feat(u: float, v: float, blinking: bool = False, conf: float = 0.9) -> GazeFeatures:
-        vec = np.array([u, v, v, u, v, 0, 0, 0, 0, 0, 0], dtype=np.float64)
+        vec = np.array([u, v, v, u, v, u * 3.0, v * 3.0, max(0.0, -v), max(0.0, v), 0, 0, 0, 0, 0, 0], dtype=np.float64)
         return GazeFeatures(vec, u, v, conf, not blinking and conf >= 0.25, blinking, False, "iris_landmark_v1")
 
     rng = np.random.default_rng(11)
@@ -115,6 +139,9 @@ def test_calibration_session_rejects_bad_samples_and_saves_profile(tmp_path) -> 
             sess.process_sample(make_feat(0.0, 0.0), make_pose(ang_speed=40.0), ts)
             ts += 0.033
             sess.process_sample(make_feat(0.0, 0.0, conf=0.1), make_pose(), ts)
+            ts += 0.033
+            sess.process_sample(make_feat(0.0, 0.0), make_pose(yaw=12.0), ts)
+            assert sess.head_warning != ""
             continue
         u = (t[0] - 0.5) * 0.22 + rng.normal(0, 0.002)
         v = (t[1] - 0.5) * 0.16 + rng.normal(0, 0.002)
@@ -125,8 +152,45 @@ def test_calibration_session_rejects_bad_samples_and_saves_profile(tmp_path) -> 
     assert sess.rejected["head_motion"] >= 1
     assert sess.rejected["low_confidence"] >= 1
     assert sess.profile is not None
+    assert len(sess.profile.per_target_errors) == 9
 
-    saved = save_profile(sess.profile, tmp_path)
+    # Test weak-target subset retry preserves all 9 targets cleanly.
+    retry = CalibrationSession(
+        cfg,
+        screen,
+        "iris_landmark_v1",
+        IRIS_FEATURE_NAMES,
+        profile_name="tester",
+        all_targets=sess.all_targets,
+        initial_buffers=sess.completed_buffers,
+        subset_target_ids=[0, 4],
+    )
+    assert len(retry.targets) == 2
+    retry.start(ts)
+    while retry.state in (CalibrationState.SETTLING, CalibrationState.COLLECTING):
+        t = retry.current_target
+        assert t is not None
+        ts += 0.033
+        u = (t[0] - 0.5) * 0.22 + rng.normal(0, 0.002)
+        v = (t[1] - 0.5) * 0.16 + rng.normal(0, 0.002)
+        retry.process_sample(make_feat(u, v), make_pose(), ts)
+    assert retry.state == CalibrationState.COMPLETE
+    assert retry.profile is not None and len(retry.profile.per_target_errors) == 9
+
+    # Test quick 4-point drift fix runs end-to-end.
+    drift = DriftCalibrationSession(retry.profile, screen, num_points=4, settle_duration_ms=60.0, sample_duration_ms=160.0)
+    drift.start(ts)
+    while drift.state in (CalibrationState.SETTLING, CalibrationState.COLLECTING):
+        t = drift.current_target
+        assert t is not None
+        ts += 0.033
+        u = (t[0] - 0.5) * 0.22 + 0.012
+        v = (t[1] - 0.5) * 0.16 - 0.008
+        drift.process_sample(make_feat(u, v), make_pose(), ts)
+    assert drift.state == CalibrationState.COMPLETE
+    assert drift.after_error_px <= drift.before_error_px
+
+    saved = save_profile(retry.profile, tmp_path)
     loaded = load_profile(saved)
     assert loaded.name == "tester"
     assert loaded.winner_metrics.cv_mean_px < 40.0

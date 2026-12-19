@@ -151,40 +151,64 @@ class DiscoveryRingOverlay(QWidget):
             painter.setBrush(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 8))
             painter.drawEllipse(center, r_log, r_log)
 
-        # Draw detected UI elements inside the ring.
+        # Draw detected UI elements: unselected softly first, active selected element LAST on top!
+        has_sel = 0 <= self._selected_index < len(self._elements)
         painter.setFont(QFont("Segoe UI", 8, QFont.Weight.DemiBold))
         for idx, elem in enumerate(self._elements):
+            if idx == self._selected_index:
+                continue
             tl = self._phys_to_local(elem.left, elem.top)
             br = self._phys_to_local(elem.right, elem.bottom)
             rect = QRectF(tl, br)
-            is_sel = idx == self._selected_index
-            if is_sel:
-                painter.setBrush(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 38))
-                painter.setPen(QPen(self.accent, 2.4))
-                painter.drawRoundedRect(rect, 5.0, 5.0)
+            border_a = 55 if has_sel else 105
+            fill_a = 6 if has_sel else 12
+            painter.setBrush(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), fill_a))
+            painter.setPen(QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), border_a), 1.2))
+            painter.drawRoundedRect(rect, 4.0, 4.0)
 
-                # Compact floating label above selected element.
-                lbl = f"{elem.element_id}: {elem.label}"
-                lw = max(84.0, min(220.0, len(lbl) * 6.4 + 14.0))
-                ly = max(2.0, rect.top() - 22.0)
-                lx = max(2.0, min(rect.left(), self.width() - lw - 2.0))
-                pill = QRectF(lx, ly, lw, 19.0)
-                painter.setBrush(QColor(16, 18, 22, 220))
-                painter.setPen(QPen(self.accent, 1.0))
-                painter.drawRoundedRect(pill, 4.0, 4.0)
-                painter.setPen(self.accent)
-                painter.drawText(pill.adjusted(5, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, lbl)
-            else:
-                painter.setBrush(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 12))
-                painter.setPen(QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 115), 1.3))
-                painter.drawRoundedRect(rect, 4.0, 4.0)
+            badge = QRectF(rect.left() - 6.0, rect.top() - 6.0, 15.0, 15.0)
+            painter.setBrush(QColor(16, 18, 22, 185 if has_sel else 215))
+            painter.setPen(QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 110 if has_sel else 185), 1.0))
+            painter.drawEllipse(badge)
+            painter.setPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 165 if has_sel else 245))
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(elem.element_id))
 
-                badge = QRectF(rect.left() - 6.0, rect.top() - 6.0, 15.0, 15.0)
-                painter.setBrush(QColor(16, 18, 22, 210))
-                painter.setPen(QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 180), 1.0))
-                painter.drawEllipse(badge)
-                painter.setPen(self.accent)
-                painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(elem.element_id))
+        # Draw active highlighted element cleanly on top so nothing overlaps or obscures it.
+        if has_sel:
+            elem = self._elements[self._selected_index]
+            tl = self._phys_to_local(elem.left, elem.top)
+            br = self._phys_to_local(elem.right, elem.bottom)
+            rect = QRectF(tl, br)
+            # Soft dark outer frame for crisp contrast over bright or busy UI.
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(0, 0, 0, 150), 5.0))
+            painter.drawRoundedRect(rect, 6.0, 6.0)
+            # Bright electric #D4FF00 highlight fill + border.
+            painter.setBrush(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 54))
+            painter.setPen(QPen(self.accent, 2.8))
+            painter.drawRoundedRect(rect, 6.0, 6.0)
+
+            lbl = f"{elem.element_id}/{len(self._elements)} • {elem.label}  (1-finger tap to click)"
+            lw = max(140.0, min(320.0, len(lbl) * 6.0 + 18.0))
+            ly = max(2.0, rect.top() - 24.0)
+            lx = max(2.0, min(rect.left(), self.width() - lw - 2.0))
+            pill = QRectF(lx, ly, lw, 20.0)
+            painter.setBrush(QColor(16, 18, 22, 235))
+            painter.setPen(QPen(self.accent, 1.3))
+            painter.drawRoundedRect(pill, 5.0, 5.0)
+            painter.setPen(self.accent)
+            painter.drawText(pill.adjusted(6, 0, -5, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, lbl)
+        elif self._visible_state and not self._scanning and self._elements:
+            hint = f"{len(self._elements)} items • Pinch thumb+index to highlight"
+            hw = max(190.0, len(hint) * 6.1 + 18.0)
+            hx = max(2.0, min(center.x() - hw * 0.5, self.width() - hw - 2.0))
+            hy = min(self.height() - 24.0, center.y() + r_log + 6.0)
+            hpill = QRectF(hx, hy, hw, 20.0)
+            painter.setBrush(QColor(16, 18, 22, 220))
+            painter.setPen(QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 170), 1.0))
+            painter.drawRoundedRect(hpill, 5.0, 5.0)
+            painter.setPen(self.accent)
+            painter.drawText(hpill, Qt.AlignmentFlag.AlignCenter, hint)
 
         # Expanding click ripple feedback.
         ripple_age = now - self._ripple_start_ts
