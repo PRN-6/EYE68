@@ -18,6 +18,7 @@ class Eye68TrayIcon(QObject):
     calibrate_requested = Signal()
     settings_requested = Signal()
     toggle_overlay_requested = Signal()
+    toggle_click_actions_requested = Signal(bool)
     exit_requested = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -49,6 +50,12 @@ class Eye68TrayIcon(QObject):
         self._act_overlay.triggered.connect(self.toggle_overlay_requested.emit)
         self._menu.addAction(self._act_overlay)
 
+        self._act_clicks = QAction("Enable Click Actions", self._menu)
+        self._act_clicks.setCheckable(True)
+        self._act_clicks.setChecked(True)
+        self._act_clicks.toggled.connect(self.toggle_click_actions_requested.emit)
+        self._menu.addAction(self._act_clicks)
+
         self._menu.addSeparator()
         self._act_settings = QAction("Settings", self._menu)
         self._act_settings.triggered.connect(self.settings_requested.emit)
@@ -77,6 +84,11 @@ class Eye68TrayIcon(QObject):
     def notify(self, title: str, message: str, duration_ms: int = 3000) -> None:
         if self.is_available and self._tray.isVisible():
             self._tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, duration_ms)
+
+    def set_click_actions_checked(self, enabled: bool) -> None:
+        self._act_clicks.blockSignals(True)
+        self._act_clicks.setChecked(bool(enabled))
+        self._act_clicks.blockSignals(False)
 
     def set_running(self, running: bool, status_text: str = "") -> None:
         self._act_start.setEnabled(not running)

@@ -1,38 +1,11 @@
-# Python virtual environments & bytecode
 .venv/
-venv/
-__pycache__/
-*.py[cod]
-*$py.class
-*.egg-info/
-dist/
+.build_tmp/
 build/
-
-# Test & linter caches
+dist/
+__pycache__/
+*.pyc
+*.pyo
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-
-# Local runtime data (profiles, reports, user settings)
-data/settings.json
-data/profiles/*.json
-data/reports/*.json
-!data/profiles/.gitkeep
-!data/reports/.gitkeep
-
-# Temporary downloads & atomic writes
+data/
+models/*.task
 *.tmp
-.env
-.env.*
-
-# Keep bundled offline MediaPipe model tracked
-!models/face_landmarker.task
-
-# Editors & OS metadata
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
-desktop.ini

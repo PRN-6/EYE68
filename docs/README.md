@@ -1,37 +1,56 @@
 # EYE68 Documentation
 
-Welcome to the contributor documentation for **EYE68** (Phase 1: Standalone Windows Eye-Controlled Virtual Cursor). Use this index to navigate architecture details, track what was added/updated/changed, and follow development and packaging workflows.
+Welcome to the documentation hub for **EYE68** — an offline Windows desktop application combining webcam eye-gaze tracking, fixation-lock stabilization, UI element discovery, and opt-in hand-gesture clicking.
 
-## Documentation Map
+> **Quick link for reviewers:** Check **[UPDATES.md](./UPDATES.md)** for the concise, module-by-module log of what was **Added / Updated / Changed**, and **[CHANGELOG.md](../CHANGELOG.md)** for versioned release notes.
 
-| Document | Purpose | Audience |
-| --- | --- | --- |
-| [UPDATES.md](./UPDATES.md) | Chronological **Added / Updated / Changed** log mapped to commits and modules | Contributors & Reviewers |
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | Pipeline diagram, threading model, desktop integration, packaging paths, DPI coordinates, and `GazeBackend` plugin contract | Contributors & Maintainers |
-| [CALIBRATION_AND_MATH.md](./CALIBRATION_AND_MATH.md) | Landmark indices, eye-corner orthonormal frame, head pose conventions, regression comparison, and One Euro Filter math | CV / ML Contributors |
-| [DEVELOPMENT.md](./DEVELOPMENT.md) | Windows setup, dev/build/installer scripts, tests, benchmarks, and coding conventions | Contributors |
-| [DECISIONS.md](./DECISIONS.md) | Architecture Decision Records (ADRs 001–011) capturing why key choices were made | Contributors & Maintainers |
-| [LIMITATIONS_AND_ROADMAP.md](./LIMITATIONS_AND_ROADMAP.md) | Honest Phase 1 limitations, strict safety invariants, and Phase 2+ plans | Users & Contributors |
+## Folder Structure
 
-## Root Repository Files
+```text
+docs/
+├── README.md                          # This navigation hub
+├── UPDATES.md                         # Added / Updated / Changed log (commit + working tree)
+├── architecture/
+│   ├── OVERVIEW.md                    # System architecture, threads, DPI, paths, GazeBackend plugin
+│   ├── DECISIONS.md                   # Architecture Decision Records (ADRs 001–014)
+│   └── ROADMAP.md                     # Current limitations & Phase 2/3 roadmap
+├── guides/
+│   ├── USER_GUIDE.md                  # Everyday usage: calibration, fixation-lock, gestures, tray & hotkey
+│   ├── DEVELOPMENT.md                 # Dev setup, CLI flags, tests (35 passed), benchmarks, conventions
+│   └── PACKAGING_AND_RELEASE.md       # Nuitka/PyInstaller builds, self-test findings, Inno Setup, release CI
+└── reference/
+    ├── CALIBRATION_AND_MATH.md        # Landmarks, pose signs, regression, One Euro & Fixation-Lock math
+    └── INTERACTION_AND_GESTURES.md    # UIA discovery ring, hand gesture state machine, ClickExecutor safety
+```
 
-- [README.md](../README.md) — Project overview, quick start, Windows installer/build instructions, calibration guide, and measured benchmarks
-- [CHANGELOG.md](../CHANGELOG.md) — Versioned release history (Keep a Changelog format)
-- [CONTRIBUTING.md](../CONTRIBUTING.md) — Branching, commit conventions, PR workflow, and doc-update policy
-- [SECURITY.md](../SECURITY.md) — Offline privacy guarantees, `%LOCALAPPDATA%\EYE68` storage, serialization safety, and vulnerability reporting
+## Find What You Need
+
+| If you want to… | Start here |
+| --- | --- |
+| See what changed recently without reading diffs | [UPDATES.md](./UPDATES.md) · [CHANGELOG.md](../CHANGELOG.md) |
+| Calibrate, use gestures, tray icon, or hotkey | [guides/USER_GUIDE.md](./guides/USER_GUIDE.md) |
+| Understand threads, modules, DPI, or add `L2CS-Net` | [architecture/OVERVIEW.md](./architecture/OVERVIEW.md) |
+| Inspect eye/pose/regression/One Euro/fixation-lock math | [reference/CALIBRATION_AND_MATH.md](./reference/CALIBRATION_AND_MATH.md) |
+| Understand the discovery ring, pinch cycle, or click isolation | [reference/INTERACTION_AND_GESTURES.md](./reference/INTERACTION_AND_GESTURES.md) |
+| Set up a dev environment, run tests, or benchmark | [guides/DEVELOPMENT.md](./guides/DEVELOPMENT.md) |
+| Build `EYE68.exe` / `EYE68-Setup-x64.exe` or debug packaging | [guides/PACKAGING_AND_RELEASE.md](./guides/PACKAGING_AND_RELEASE.md) |
+| Learn *why* a technical decision was made | [architecture/DECISIONS.md](./architecture/DECISIONS.md) |
+| Check known limits or planned work | [architecture/ROADMAP.md](./architecture/ROADMAP.md) |
+
+## Root Repository Documents
+
+- [README.md](../README.md) — Project landing page & quick start
+- [CHANGELOG.md](../CHANGELOG.md) — Keep a Changelog release history
+- [CONTRIBUTING.md](../CONTRIBUTING.md) — PR workflow, commit conventions, and doc-update policy
+- [SECURITY.md](../SECURITY.md) — Offline privacy, click-isolation guarantees, and vulnerability reporting
 - [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) — Community standards
-- [LICENSE](../LICENSE) & [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt) — Repository license notice and third-party open-source attributions
+- [LICENSE](../LICENSE) · [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt) — Licensing & attributions
 
 ## Documentation Maintenance Checklist
 
-Whenever you open a pull request that **adds**, **updates**, or **changes** code, packaging, dependencies, or behavior:
+Whenever a PR **adds**, **updates**, or **changes** code, models, dependencies, or packaging:
 
-1. Record a concise entry under **`[Unreleased]`** in [CHANGELOG.md](../CHANGELOG.md) (`Added`, `Changed`, `Fixed`, `Removed`).
-2. Update [UPDATES.md](./UPDATES.md) with the affected module(s), rationale, and verification notes.
-3. Update [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt) if you add or replace a bundled third-party library or model.
-4. Update the relevant technical doc if you change:
-   - Threads, module boundaries, desktop integration, paths, or `GazeBackend` → [ARCHITECTURE.md](./ARCHITECTURE.md)
-   - Landmarks, pose signs, blink logic, regression models, or filter formulas → [CALIBRATION_AND_MATH.md](./CALIBRATION_AND_MATH.md)
-   - Setup/build scripts, test commands, or measured baselines → [DEVELOPMENT.md](./DEVELOPMENT.md)
-   - Non-obvious technical trade-offs → add a new ADR in [DECISIONS.md](./DECISIONS.md)
-   - Known caveats or scope boundaries → [LIMITATIONS_AND_ROADMAP.md](./LIMITATIONS_AND_ROADMAP.md)
+1. Add a concise entry under **`[Unreleased]`** in [CHANGELOG.md](../CHANGELOG.md).
+2. Update [UPDATES.md](./UPDATES.md) with affected paths, *why* they changed, and verification results.
+3. Update the matching subfolder doc (`architecture/`, `guides/`, or `reference/`) when behavior, defaults, or build steps change.
+4. Update [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt) when adding or replacing bundled third-party libraries or models.

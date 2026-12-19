@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 
+from config.paths import default_hand_model_path as _resolve_default_hand_model_path
 from config.paths import default_model_path as _resolve_default_model_path
 from config.paths import user_data_dir as _resolve_user_data_dir
 
@@ -27,6 +28,11 @@ def default_data_dir() -> Path:
 def default_model_path() -> Path:
     """Return the bundled offline MediaPipe Face Landmarker model path."""
     return _resolve_default_model_path()
+
+
+def default_hand_model_path() -> Path:
+    """Return the bundled offline MediaPipe Hand Landmarker model path."""
+    return _resolve_default_hand_model_path()
 
 
 @dataclass(frozen=True)
@@ -172,11 +178,11 @@ class TrackingSettings:
 
 @dataclass
 class FilterSettings:
-    # Tuned for physical-pixel coordinates (e.g. 1920x1080 at ~30 FPS):
-    # At 15 px stationary jitter (~150 px/s filtered velocity), beta=0.005 keeps cutoff ~1.6 Hz.
-    # At 8000 px/s saccade, cutoff spikes to ~41 Hz for near-zero lag.
-    min_cutoff: float = 0.85
-    beta: float = 0.005
+    # Tuned for physical-pixel coordinates (e.g. 1920x1080 at ~30 FPS).
+    # Fixation-lock holds the cursor dead-still when gazing inside lock_radius_px so it
+    # moves smoothly to a position and stays there without micro-shaking.
+    min_cutoff: float = 0.55
+    beta: float = 0.004
     d_cutoff: float = 1.0
     outlier_velocity_px_per_s: float = 7500.0
     outlier_confirm_frames: int = 2
@@ -186,6 +192,39 @@ class FilterSettings:
     lost_fade_delay_ms: float = 150.0
     lost_fade_duration_ms: float = 350.0
     fixation_deadzone_px: float = 0.0
+    fixation_lock_enabled: bool = True
+    fixation_lock_radius_px: float = 95.0
+    fixation_break_ms: float = 140.0
+    fixation_settle_radius_px: float = 42.0
+    fixation_settle_ms: float = 220.0
+    element_break_multiplier: float = 1.85
+
+
+@dataclass
+class InteractionSettings:
+    """Discovery ring, hand gestures (pinch cycle + one-finger click), and click actions."""
+
+    hand_model_path: str = ""
+    enable_discovery_ring: bool = True
+    ring_appear_delay_ms: float = 160.0
+    ring_radius_px: int = 140
+    max_detected_elements: int = 12
+    enable_hand_gestures: bool = True
+    enable_click_actions: bool = True
+    pinch_close_ratio: float = 0.34
+    pinch_open_ratio: float = 0.50
+    pinch_hold_frames: int = 2
+    pinch_cooldown_ms: float = 280.0
+    one_finger_min_pinch_ratio: float = 0.58
+    one_finger_tap_velocity: float = 1.25
+    one_finger_tap_delta: float = 0.19
+    double_click_window_ms: float = 420.0
+    click_cooldown_ms: float = 500.0
+    min_hand_detection_confidence: float = 0.55
+    min_hand_tracking_confidence: float = 0.50
+
+    def resolved_hand_model_path(self) -> Path:
+        return Path(self.hand_model_path) if self.hand_model_path else default_hand_model_path()
 
 
 @dataclass
@@ -244,6 +283,7 @@ class AppSettings:
     overlay: OverlaySettings = field(default_factory=OverlaySettings)
     dashboard: DashboardSettings = field(default_factory=DashboardSettings)
     desktop: DesktopSettings = field(default_factory=DesktopSettings)
+    interaction: InteractionSettings = field(default_factory=InteractionSettings)
 
     @property
     def data_dir(self) -> Path:
@@ -299,6 +339,7 @@ class AppSettings:
             overlay=_from_dict(OverlaySettings, raw.get("overlay", {})),
             dashboard=_from_dict(DashboardSettings, raw.get("dashboard", {})),
             desktop=_from_dict(DesktopSettings, raw.get("desktop", {})),
+            interaction=_from_dict(InteractionSettings, raw.get("interaction", {})),
         )
 
 

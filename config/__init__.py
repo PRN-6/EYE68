@@ -1,6 +1,13 @@
 """EYE68 configuration package."""
 
-from config.paths import app_icon_path, is_compiled, notices_path, resolve_asset, user_data_dir
+from config.paths import (
+    app_icon_path,
+    default_hand_model_path,
+    is_compiled,
+    notices_path,
+    resolve_asset,
+    user_data_dir,
+)
 from config.settings import (
     APP_VERSION,
     AppSettings,
@@ -9,6 +16,7 @@ from config.settings import (
     DashboardSettings,
     DesktopSettings,
     FilterSettings,
+    InteractionSettings,
     OverlaySettings,
     ScreenInfo,
     TrackingSettings,
@@ -25,11 +33,13 @@ __all__ = [
     "DashboardSettings",
     "DesktopSettings",
     "FilterSettings",
+    "InteractionSettings",
     "OverlaySettings",
     "ScreenInfo",
     "TrackingSettings",
     "app_icon_path",
     "default_data_dir",
+    "default_hand_model_path",
     "default_model_path",
     "is_compiled",
     "notices_path",

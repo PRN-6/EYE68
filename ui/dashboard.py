@@ -39,6 +39,7 @@ from calibration.calibrator import CalibrationProfile, list_profiles
 from camera.capture import detect_cameras
 from config.paths import app_icon_path
 from config.settings import APP_VERSION, AppSettings, ScreenInfo
+from tracking.hand_tracker import HAND_CONNECTIONS, HandSnapshot
 from tracking.pipeline import TrackingSnapshot
 
 logger = logging.getLogger(__name__)
@@ -153,8 +154,12 @@ QTabBar::tab:selected {
 """
 
 
-def _render_preview_frame(snapshot: TrackingSnapshot, settings: AppSettings) -> np.ndarray | None:
-    """Draw eye contours, iris circles, pose axes, and gaze vector onto a preview frame."""
+def _render_preview_frame(
+    snapshot: TrackingSnapshot,
+    settings: AppSettings,
+    hand_snapshot: HandSnapshot | None = None,
+) -> np.ndarray | None:
+    """Draw eye contours, iris circles, pose axes, gaze vector, and hand skeleton onto preview."""
     if snapshot.frame_bgr is None:
         return None
     img = snapshot.frame_bgr.copy()
@@ -229,6 +234,31 @@ def _render_preview_frame(snapshot: TrackingSnapshot, settings: AppSettings) -> 
             (int(round(origin[0] + dx_y)), int(round(origin[1] + dy_y))),
             (90, 230, 120),
             2,
+            cv2.LINE_AA,
+        )
+
+    # Hand landmarks + pinch indicator for gesture feedback.
+    if hand_snapshot is not None and hand_snapshot.landmarks_px is not None:
+        pts_h = [map_pt(float(p[0]), float(p[1])) for p in hand_snapshot.landmarks_px]
+        for a, b in HAND_CONNECTIONS:
+            cv2.line(img, pts_h[a], pts_h[b], (140, 170, 190), 1, cv2.LINE_AA)
+        for i, pt in enumerate(pts_h):
+            col = ACCENT_BGR if i in (4, 8) else (200, 215, 225)
+            rad = 4 if i in (4, 8) else 2
+            cv2.circle(img, pt, rad, col, -1, cv2.LINE_AA)
+        # Highlight line connecting thumb tip (4) and index tip (8).
+        pinch_col = (0, 255, 212) if hand_snapshot.pinch_ratio <= settings.interaction.pinch_close_ratio else (180, 195, 210)
+        cv2.line(img, pts_h[4], pts_h[8], pinch_col, 2, cv2.LINE_AA)
+        cv2.rectangle(img, (10, h - 38), (min(w - 10, 310), h - 10), (16, 18, 22), -1)
+        cv2.rectangle(img, (10, h - 38), (min(w - 10, 310), h - 10), ACCENT_BGR, 1)
+        cv2.putText(
+            img,
+            hand_snapshot.gesture_state[:34],
+            (18, h - 19),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.50,
+            ACCENT_BGR,
+            1,
             cv2.LINE_AA,
         )
 
@@ -425,6 +455,9 @@ class DashboardWindow(QMainWindow):
         self.lbl_pose = self._mono_label("Y 0.0°  P 0.0°  R 0.0°")
         self.lbl_raw_gaze = self._mono_label("— , —")
         self.lbl_filt_gaze = self._mono_label("— , —")
+        self.lbl_cursor_mode = self._mono_label("MOVING")
+        self.lbl_elements = self._mono_label("0 detected")
+        self.lbl_gesture = self._mono_label("—")
         self.lbl_eye_weights = self._mono_label("L 50%  •  R 50%  •  EAR —")
         self.bar_conf = QProgressBar()
         self.bar_conf.setRange(0, 100)
@@ -439,6 +472,9 @@ class DashboardWindow(QMainWindow):
         pf.addRow("Eye Fusion:", self.lbl_eye_weights)
         pf.addRow("Raw Gaze (px):", self.lbl_raw_gaze)
         pf.addRow("Filtered Gaze (px):", self.lbl_filt_gaze)
+        pf.addRow("Cursor State:", self.lbl_cursor_mode)
+        pf.addRow("Discovery Ring:", self.lbl_elements)
+        pf.addRow("Hand Gesture:", self.lbl_gesture)
         tel_layout.addWidget(perf_group)
 
         cal_group = QGroupBox("Calibration Profile & Model Comparison")
@@ -490,15 +526,43 @@ class DashboardWindow(QMainWindow):
         self.spn_outlier_vel = self._dbl_spin(1000.0, 20000.0, 250.0, self.settings.filter.outlier_velocity_px_per_s, decimals=0)
         self.chk_blink_freeze = QCheckBox("Freeze cursor during blinks")
         self.chk_blink_freeze.setChecked(self.settings.filter.freeze_on_blink)
-        for w in (self.spn_min_cutoff, self.spn_beta, self.spn_d_cutoff, self.spn_outlier_vel):
+        self.chk_fix_lock = QCheckBox("Fixation-lock cursor (zero shake)")
+        self.chk_fix_lock.setChecked(self.settings.filter.fixation_lock_enabled)
+        self.spn_lock_radius = QSpinBox()
+        self.spn_lock_radius.setRange(25, 280)
+        self.spn_lock_radius.setValue(int(self.settings.filter.fixation_lock_radius_px))
+        for w in (self.spn_min_cutoff, self.spn_beta, self.spn_d_cutoff, self.spn_outlier_vel, self.spn_lock_radius):
             w.valueChanged.connect(self._on_tuning_changed)
         self.chk_blink_freeze.toggled.connect(self._on_tuning_changed)
+        self.chk_fix_lock.toggled.connect(self._on_tuning_changed)
         ff.addRow("Min cutoff (Hz):", self.spn_min_cutoff)
         ff.addRow("Speed coeff (β):", self.spn_beta)
         ff.addRow("Derivative cutoff (Hz):", self.spn_d_cutoff)
         ff.addRow("Outlier vel. (px/s):", self.spn_outlier_vel)
+        ff.addRow("Lock radius (px):", self.spn_lock_radius)
+        ff.addRow("", self.chk_fix_lock)
         ff.addRow("", self.chk_blink_freeze)
         tune_layout.addWidget(flt_group)
+
+        inter_group = QGroupBox("Element Discovery Ring & Hand Gestures")
+        inf = QFormLayout(inter_group)
+        self.chk_discovery_ring = QCheckBox("Show discovery ring & detect screen elements")
+        self.chk_discovery_ring.setChecked(self.settings.interaction.enable_discovery_ring)
+        self.spn_ring_radius = QSpinBox()
+        self.spn_ring_radius.setRange(60, 320)
+        self.spn_ring_radius.setValue(int(self.settings.interaction.ring_radius_px))
+        self.chk_hand_gestures = QCheckBox("Enable hand gestures (pinch=cycle, 1-finger=click)")
+        self.chk_hand_gestures.setChecked(self.settings.interaction.enable_hand_gestures)
+        self.chk_click_actions = QCheckBox("Enable OS click / double-click actions")
+        self.chk_click_actions.setChecked(self.settings.interaction.enable_click_actions)
+        for w in (self.chk_discovery_ring, self.chk_hand_gestures, self.chk_click_actions):
+            w.toggled.connect(self._on_tuning_changed)
+        self.spn_ring_radius.valueChanged.connect(self._on_tuning_changed)
+        inf.addRow("Ring radius (px):", self.spn_ring_radius)
+        inf.addRow("", self.chk_discovery_ring)
+        inf.addRow("", self.chk_hand_gestures)
+        inf.addRow("", self.chk_click_actions)
+        tune_layout.addWidget(inter_group)
 
         ov_group = QGroupBox("Virtual Cursor Appearance (#D4FF00)")
         of = QFormLayout(ov_group)
@@ -552,7 +616,7 @@ class DashboardWindow(QMainWindow):
         tune_layout.addWidget(desk_group)
 
         note = QLabel(
-            "Phase 1 safety guarantee: EYE68 never moves, replaces, hides, or clicks the real Windows mouse cursor."
+            "Gaze tracking alone never moves the real mouse cursor. OS clicks fire only on an explicit one-finger tap when enabled (press Ctrl+Alt+Shift+E to stop immediately)."
         )
         note.setWordWrap(True)
         note.setStyleSheet("color: #7E8A9B; font-size: 11px; padding: 4px;")
@@ -667,7 +731,12 @@ class DashboardWindow(QMainWindow):
             f"latency {report.mean_latency_ms:.1f} ms — saved to {saved_path}"
         )
 
-    def update_telemetry(self, snapshot: TrackingSnapshot) -> None:
+    def update_telemetry(
+        self,
+        snapshot: TrackingSnapshot,
+        hand_snapshot: HandSnapshot | None = None,
+        elements_text: str = "—",
+    ) -> None:
         self.lbl_cam_fps.setText(f"{snapshot.camera_fps:5.1f} FPS")
         self.lbl_proc_fps.setText(f"{snapshot.processing_fps:5.1f} FPS")
         self.lbl_latency.setText(f"{snapshot.latency_ms:5.1f} ms (inf: {snapshot.inference_ms:.1f} ms)")
@@ -704,12 +773,24 @@ class DashboardWindow(QMainWindow):
         else:
             self.lbl_filt_gaze.setText("— (lost)")
 
+        if snapshot.stabilized.is_element_locked:
+            self.lbl_cursor_mode.setText("SNAPPED ON ELEMENT")
+        elif snapshot.stabilized.is_locked:
+            self.lbl_cursor_mode.setText("LOCKED (steady)")
+        else:
+            self.lbl_cursor_mode.setText("MOVING")
+        self.lbl_elements.setText(elements_text)
+        if hand_snapshot is not None:
+            self.lbl_gesture.setText(hand_snapshot.gesture_state)
+        else:
+            self.lbl_gesture.setText("No hand")
+
         # Throttled preview painting only when window is visible and not minimized.
         now = time.perf_counter()
         min_dt = 1.0 / max(5, int(self.settings.dashboard.preview_fps))
         if self.isVisible() and not self.isMinimized() and (now - self._last_preview_ts) >= min_dt:
             self._last_preview_ts = now
-            annotated = _render_preview_frame(snapshot, self.settings)
+            annotated = _render_preview_frame(snapshot, self.settings, hand_snapshot=hand_snapshot)
             if annotated is not None:
                 rgb = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
                 h, w, ch = rgb.shape
@@ -777,6 +858,13 @@ class DashboardWindow(QMainWindow):
         self.settings.filter.d_cutoff = float(self.spn_d_cutoff.value())
         self.settings.filter.outlier_velocity_px_per_s = float(self.spn_outlier_vel.value())
         self.settings.filter.freeze_on_blink = self.chk_blink_freeze.isChecked()
+        self.settings.filter.fixation_lock_enabled = self.chk_fix_lock.isChecked()
+        self.settings.filter.fixation_lock_radius_px = float(self.spn_lock_radius.value())
+
+        self.settings.interaction.enable_discovery_ring = self.chk_discovery_ring.isChecked()
+        self.settings.interaction.ring_radius_px = int(self.spn_ring_radius.value())
+        self.settings.interaction.enable_hand_gestures = self.chk_hand_gestures.isChecked()
+        self.settings.interaction.enable_click_actions = self.chk_click_actions.isChecked()
 
         self.settings.overlay.radius_px = int(self.spn_cursor_radius.value())
         self.settings.overlay.opacity = float(self.spn_cursor_opacity.value())
@@ -821,6 +909,11 @@ class DashboardWindow(QMainWindow):
         self.chk_startup.blockSignals(True)
         self.chk_startup.setChecked(enabled)
         self.chk_startup.blockSignals(False)
+
+    def set_click_actions_checkbox(self, enabled: bool) -> None:
+        self.chk_click_actions.blockSignals(True)
+        self.chk_click_actions.setChecked(bool(enabled))
+        self.chk_click_actions.blockSignals(False)
 
     def show_settings_tab(self) -> None:
         self.tabs.setCurrentIndex(1)

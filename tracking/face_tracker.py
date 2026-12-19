@@ -3,16 +3,41 @@
 from __future__ import annotations
 
 import logging
+import sys
 import time
+import types
 from dataclasses import dataclass
 
 import cv2
-import mediapipe as mp
 import numpy as np
-from mediapipe.tasks import python as mp_python
-from mediapipe.tasks.python import vision
 
-from config.settings import TrackingSettings
+
+def _ensure_mediapipe_drawing_stub() -> None:
+    """Prevent mediapipe 1.2+'s eager drawing_utils import from requiring unused matplotlib.
+
+    EYE68 renders all overlays with OpenCV and never calls MediaPipe's plotting helpers.
+    When matplotlib is intentionally excluded from standalone builds, provide minimal
+    placeholder modules so ``mediapipe.tasks.python.vision`` imports cleanly without bloat.
+    """
+    if "matplotlib" in sys.modules:
+        return
+    try:
+        import matplotlib  # noqa: F401
+    except ImportError:
+        mpl = types.ModuleType("matplotlib")
+        plt = types.ModuleType("matplotlib.pyplot")
+        mpl.pyplot = plt  # type: ignore[attr-defined]
+        sys.modules["matplotlib"] = mpl
+        sys.modules["matplotlib.pyplot"] = plt
+
+
+_ensure_mediapipe_drawing_stub()
+
+import mediapipe as mp  # noqa: E402
+from mediapipe.tasks import python as mp_python  # noqa: E402
+from mediapipe.tasks.python import vision  # noqa: E402
+
+from config.settings import TrackingSettings  # noqa: E402
 
 logger = logging.getLogger(__name__)
 

@@ -51,6 +51,7 @@ def test_stabilizer_rejects_single_spike_but_accepts_confirmed_saccade() -> None
         outlier_velocity_px_per_s=5000.0,
         outlier_confirm_frames=2,
         outlier_confirm_radius_px=200.0,
+        fixation_lock_enabled=False,
     )
     stab = GazeStabilizer(flt, screen)
     t = 0.0
@@ -85,6 +86,7 @@ def test_stabilizer_blink_freeze_and_lost_fade_and_clamping() -> None:
         freeze_on_blink=True,
         lost_fade_delay_ms=100.0,
         lost_fade_duration_ms=200.0,
+        fixation_lock_enabled=False,
     )
     stab = GazeStabilizer(flt, screen)
     # Clamping test.
@@ -112,10 +114,59 @@ def test_stabilizer_blink_freeze_and_lost_fade_and_clamping() -> None:
 
 def test_confidence_adaptive_smoothing_lowers_cutoff() -> None:
     screen = ScreenInfo.from_physical(1920, 1080, 1.0)
-    s_high = GazeStabilizer(FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8), screen)
-    s_low = GazeStabilizer(FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8), screen)
+    s_high = GazeStabilizer(
+        FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8, fixation_lock_enabled=False),
+        screen,
+    )
+    s_low = GazeStabilizer(
+        FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8, fixation_lock_enabled=False),
+        screen,
+    )
     s_high.update(900.0, 500.0, 1.0, 0.0)
     s_low.update(900.0, 500.0, 0.2, 0.0)
     oh = s_high.update(920.0, 500.0, 1.0, 0.033)
     ol = s_low.update(920.0, 500.0, 0.2, 0.033)
     assert ol.effective_cutoff < oh.effective_cutoff
+
+
+def test_fixation_lock_eliminates_jitter_and_unlocks_on_gaze_shift() -> None:
+    screen = ScreenInfo.from_physical(1920, 1080, 1.25)
+    flt = FilterSettings(
+        fixation_lock_enabled=True,
+        fixation_lock_radius_px=95.0,
+        fixation_break_ms=120.0,
+        fixation_settle_radius_px=40.0,
+        fixation_settle_ms=180.0,
+    )
+    stab = GazeStabilizer(flt, screen)
+    rng = np.random.default_rng(9)
+    t = 0.0
+    anchor = stab.update(800.0, 500.0, 0.9, t)
+    assert anchor.is_locked is True
+
+    # Heavy +-45 px jitter inside lock radius must yield ZERO cursor shake (0.00 px movement!).
+    for _ in range(25):
+        t += 0.033
+        out = stab.update(800.0 + rng.uniform(-45, 45), 500.0 + rng.uniform(-45, 45), 0.9, t)
+        assert out.is_locked is True
+        assert out.x == anchor.x and out.y == anchor.y
+
+    # Look clearly away to (1500, 300) and hold: cursor unlocks, glides, and re-locks steadily.
+    moved = False
+    for _ in range(30):
+        t += 0.033
+        out = stab.update(1500.0 + rng.uniform(-8, 8), 300.0 + rng.uniform(-8, 8), 0.9, t)
+        if not out.is_locked:
+            moved = True
+    assert moved is True
+    assert out.is_locked is True
+    assert math.hypot(out.x - 1500.0, out.y - 300.0) < 35.0
+
+    # Snap to UI element holds exact element center with stronger break resistance.
+    snapped = stab.snap_to_element(1520.0, 310.0, t)
+    assert snapped.is_element_locked is True
+    assert (snapped.x, snapped.y) == (1520.0, 310.0)
+    t += 0.033
+    held = stab.update(1640.0, 310.0, 0.9, t)  # 120 px away (< 1.85 * 95 = 175 px)
+    assert held.is_element_locked is True
+    assert (held.x, held.y) == (1520.0, 310.0)

@@ -64,6 +64,11 @@ build.bat pyinstaller   :: Force PyInstaller (packaging\eye68.spec)
 
 With **Inno Setup 6** installed, `build.bat` outputs `dist\EYE68-Setup-x64.exe` (non-admin per-user installer).
 
+**Phase 1 packaging findings (2026-12-19):**
+- **Nuitka 4.4.4 + MSVC 14.5** compiled 1,608 C files cleanly (~26m42s) with ONNX Runtime, PySide6, OpenCV, scikit-learn, and SciPy bundled. `--self-test` exposed two `mediapipe 1.2.3` issues: eager `matplotlib.pyplot` import in `drawing_utils.py`, and `ctypes`-loaded `mediapipe\tasks\c\libmediapipe.dll` (69.3 MB). Both are now fixed in `tracking/face_tracker.py` (minimal stub only when `matplotlib` is excluded) and `build.bat`.
+- **PyInstaller 6.22.3 fallback** built `dist\EYE68\EYE68.exe` (~520.6 MB unpacked, console disabled, embedded icon & `VERSIONINFO`) in ~2m16s and passed all `--self-test` checks (`data_dir_writable`, `icon_present`, `notices_present`, `onnxruntime 1.31.1`, `mediapipe_model`, `virtual_cursor_overlay` `ex_style=0x80800a8`, `system_tray`, `webcam`) — including with Python directories completely removed from `PATH`, empty `PYTHONPATH`/`PYTHONHOME`, and isolated `EYE68_DATA_DIR`.
+- **Clean-machine note:** Validate `EYE68-Setup-x64.exe` on a separate clean Windows 10/11 VM/PC without Python installed before public release.
+
 ### 4. Calibrate Your Eyes
 
 1. Sit naturally facing your webcam in even, front-facing lighting (avoid strong windows behind you).

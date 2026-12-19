@@ -185,6 +185,9 @@ class StabilizedGaze:
     is_outlier: bool
     velocity_px_per_s: float
     effective_cutoff: float
+    is_locked: bool = False
+    is_element_locked: bool = False
+    locked_duration_ms: float = 0.0
 
 
 class GazeStabilizer:
@@ -210,11 +213,23 @@ class GazeStabilizer:
         self._was_blinking: bool = False
         self._current_opacity: float = 0.0
 
+        # Fixation-lock state ("move to a position and stay dead-still there").
+        self._is_locked: bool = False
+        self._is_element_locked: bool = False
+        self._locked_since_ts: float | None = None
+        self._break_start_ts: float | None = None
+        self._settle_anchor: tuple[float, float] | None = None
+        self._settle_start_ts: float | None = None
+        self._settle_samples: list[tuple[float, float]] = []
+
     def update_settings(self, settings: FilterSettings, screen: ScreenInfo | None = None) -> None:
         self.settings = settings
         self._filter.min_cutoff = float(settings.min_cutoff)
         self._filter.beta = float(settings.beta)
         self._filter.d_cutoff = float(settings.d_cutoff)
+        if not settings.fixation_lock_enabled:
+            self._is_locked = False
+            self._locked_since_ts = None
         if screen is not None:
             self.screen = screen
 
@@ -227,6 +242,50 @@ class GazeStabilizer:
         self._was_lost = True
         self._was_blinking = False
         self._current_opacity = 0.0
+        self._is_locked = False
+        self._is_element_locked = False
+        self._locked_since_ts = None
+        self._break_start_ts = None
+        self._settle_anchor = None
+        self._settle_start_ts = None
+        self._settle_samples.clear()
+
+    def snap_to_element(self, phys_x: float, phys_y: float, timestamp: float) -> StabilizedGaze:
+        """Seat the virtual cursor dead-center on a selected UI element without shaking."""
+        clamped = self.screen.clamp_physical(float(phys_x), float(phys_y))
+        tf = float(timestamp)
+        self._last_output = clamped
+        self._filter.reset(clamped[0], clamped[1], tf)
+        self._is_locked = True
+        self._is_element_locked = True
+        if self._locked_since_ts is None:
+            self._locked_since_ts = tf
+        self._break_start_ts = None
+        self._settle_anchor = None
+        self._settle_start_ts = None
+        self._settle_samples.clear()
+        self._last_valid_ts = tf
+        self._last_sample_ts = tf
+        self._was_lost = False
+        self._current_opacity = 1.0
+        return StabilizedGaze(
+            x=clamped[0],
+            y=clamped[1],
+            raw_x=None,
+            raw_y=None,
+            opacity=1.0,
+            valid=True,
+            is_frozen=False,
+            is_outlier=False,
+            velocity_px_per_s=0.0,
+            effective_cutoff=self.settings.min_cutoff,
+            is_locked=True,
+            is_element_locked=True,
+            locked_duration_ms=max(0.0, (tf - self._locked_since_ts) * 1000.0),
+        )
+
+    def release_element_lock(self) -> None:
+        self._is_element_locked = False
 
     def _compute_lost_opacity(self, timestamp: float) -> float:
         if self._last_valid_ts is None:
@@ -238,6 +297,11 @@ class GazeStabilizer:
             return 1.0
         progress = min(1.0, (lost_ms - delay) / dur)
         return max(0.0, 1.0 - progress)
+
+    def _locked_ms(self, timestamp: float) -> float:
+        if not self._is_locked or self._locked_since_ts is None:
+            return 0.0
+        return max(0.0, (timestamp - self._locked_since_ts) * 1000.0)
 
     def tick_fade(self, timestamp: float) -> StabilizedGaze:
         """Update only tracking-loss opacity when no new gaze frame arrived."""
@@ -257,6 +321,9 @@ class GazeStabilizer:
             is_outlier=False,
             velocity_px_per_s=0.0,
             effective_cutoff=self.settings.min_cutoff,
+            is_locked=self._is_locked and op > 0.0,
+            is_element_locked=self._is_element_locked and op > 0.0,
+            locked_duration_ms=self._locked_ms(timestamp) if op > 0.0 else 0.0,
         )
 
     def update(
@@ -277,6 +344,7 @@ class GazeStabilizer:
             self._last_valid_ts = tf
             self._pending_outlier = None
             self._pending_outlier_count = 0
+            self._break_start_ts = None
             self._current_opacity = 1.0
             return StabilizedGaze(
                 x=self._last_output[0],
@@ -289,6 +357,9 @@ class GazeStabilizer:
                 is_outlier=False,
                 velocity_px_per_s=0.0,
                 effective_cutoff=self.settings.min_cutoff,
+                is_locked=self._is_locked,
+                is_element_locked=self._is_element_locked,
+                locked_duration_ms=self._locked_ms(tf),
             )
 
         # Invalid tracking handling: hold last position and fade opacity smoothly.
@@ -298,6 +369,10 @@ class GazeStabilizer:
             self._was_lost = True
             op = self._compute_lost_opacity(tf)
             self._current_opacity = op
+            if op <= 0.0:
+                self._is_locked = False
+                self._is_element_locked = False
+                self._locked_since_ts = None
             return StabilizedGaze(
                 x=self._last_output[0],
                 y=self._last_output[1],
@@ -309,6 +384,9 @@ class GazeStabilizer:
                 is_outlier=False,
                 velocity_px_per_s=0.0,
                 effective_cutoff=self.settings.min_cutoff,
+                is_locked=self._is_locked and op > 0.0,
+                is_element_locked=self._is_element_locked and op > 0.0,
+                locked_duration_ms=self._locked_ms(tf) if op > 0.0 else 0.0,
             )
 
         # Clamp incoming raw prediction gently (allow small overshoot before clamping output so
@@ -328,6 +406,12 @@ class GazeStabilizer:
             self._last_sample_ts = tf
             self._was_lost = False
             self._was_blinking = False
+            self._is_locked = bool(self.settings.fixation_lock_enabled)
+            self._is_element_locked = False
+            self._locked_since_ts = tf if self._is_locked else None
+            self._break_start_ts = None
+            self._settle_anchor = None
+            self._settle_samples.clear()
             self._current_opacity = 1.0
             return StabilizedGaze(
                 x=clamped[0],
@@ -340,10 +424,12 @@ class GazeStabilizer:
                 is_outlier=False,
                 velocity_px_per_s=0.0,
                 effective_cutoff=self.settings.min_cutoff,
+                is_locked=self._is_locked,
+                is_element_locked=False,
+                locked_duration_ms=0.0,
             )
 
         if self._was_blinking:
-            # Clear derivative momentum built before the blink.
             self._filter.reset(self._last_output[0], self._last_output[1], tf)
             self._was_blinking = False
 
@@ -383,9 +469,11 @@ class GazeStabilizer:
                         is_outlier=True,
                         velocity_px_per_s=0.0,
                         effective_cutoff=self.settings.min_cutoff,
+                        is_locked=self._is_locked,
+                        is_element_locked=self._is_element_locked,
+                        locked_duration_ms=self._locked_ms(tf),
                     )
                 else:
-                    # Confirmed real rapid gaze jump: reset filter state so we snap fast.
                     self._pending_outlier = None
                     self._pending_outlier_count = 0
             else:
@@ -408,11 +496,75 @@ class GazeStabilizer:
             beta_override=beta_eff,
         )
 
-        # Optional fixation deadzone to suppress tiny residual jitter during steady gaze.
-        deadzone = max(0.0, float(self.settings.fixation_deadzone_px))
-        if deadzone > 0.0 and self._last_valid_ts is not None:
-            if math.hypot(fx - self._last_output[0], fy - self._last_output[1]) < deadzone:
-                fx, fy = self._last_output
+        # Fixation-Lock mode: zero shaking once parked at a spot; only move on deliberate gaze shift.
+        if self.settings.fixation_lock_enabled:
+            cand_dist = math.hypot(fx - self._last_output[0], fy - self._last_output[1])
+            raw_dist = math.hypot(cx - self._last_output[0], cy - self._last_output[1])
+            if self._is_locked:
+                mult = self.settings.element_break_multiplier if self._is_element_locked else 1.0
+                break_radius = max(12.0, float(self.settings.fixation_lock_radius_px) * mult)
+                break_ms = float(self.settings.fixation_break_ms) * (1.8 if self._is_element_locked else 1.0)
+                if max(cand_dist, raw_dist * 0.85) > break_radius:
+                    if self._break_start_ts is None:
+                        self._break_start_ts = tf
+                    elif (tf - self._break_start_ts) * 1000.0 >= break_ms:
+                        # Intentional shift to a new spot: unlock and move smoothly there.
+                        self._is_locked = False
+                        self._is_element_locked = False
+                        self._locked_since_ts = None
+                        self._break_start_ts = None
+                        self._settle_anchor = (fx, fy)
+                        self._settle_start_ts = tf
+                        self._settle_samples = [(fx, fy)]
+                else:
+                    self._break_start_ts = None
+
+                if self._is_locked:
+                    # Hold the EXACT anchor pixel — 0.00 px shake!
+                    self._last_valid_ts = tf
+                    self._last_sample_ts = tf
+                    self._was_lost = False
+                    self._current_opacity = 1.0
+                    return StabilizedGaze(
+                        x=self._last_output[0],
+                        y=self._last_output[1],
+                        raw_x=float(raw_x),
+                        raw_y=float(raw_y),
+                        opacity=1.0,
+                        valid=True,
+                        is_frozen=False,
+                        is_outlier=False,
+                        velocity_px_per_s=0.0,
+                        effective_cutoff=eff_cutoff,
+                        is_locked=True,
+                        is_element_locked=self._is_element_locked,
+                        locked_duration_ms=self._locked_ms(tf),
+                    )
+            else:
+                # MOVING state: track smoothly until gaze settles into a steady fixation, then lock!
+                settle_r = max(8.0, float(self.settings.fixation_settle_radius_px))
+                if self._settle_anchor is None or math.hypot(fx - self._settle_anchor[0], fy - self._settle_anchor[1]) > settle_r:
+                    self._settle_anchor = (fx, fy)
+                    self._settle_start_ts = tf
+                    self._settle_samples = [(fx, fy)]
+                else:
+                    self._settle_samples.append((fx, fy))
+                    if self._settle_start_ts is not None and (tf - self._settle_start_ts) * 1000.0 >= float(self.settings.fixation_settle_ms):
+                        # Lock cleanly at the median position of settled samples.
+                        xs = sorted(p[0] for p in self._settle_samples)
+                        ys = sorted(p[1] for p in self._settle_samples)
+                        mid = len(xs) // 2
+                        fx, fy = xs[mid], ys[mid]
+                        self._is_locked = True
+                        self._locked_since_ts = tf
+                        self._settle_anchor = None
+                        self._settle_start_ts = None
+                        self._settle_samples.clear()
+        else:
+            deadzone = max(0.0, float(self.settings.fixation_deadzone_px))
+            if deadzone > 0.0 and self._last_valid_ts is not None:
+                if math.hypot(fx - self._last_output[0], fy - self._last_output[1]) < deadzone:
+                    fx, fy = self._last_output
 
         clamped_out = self.screen.clamp_physical(fx, fy)
         self._last_output = clamped_out
@@ -430,6 +582,9 @@ class GazeStabilizer:
             valid=True,
             is_frozen=False,
             is_outlier=is_outlier,
-            velocity_px_per_s=speed,
+            velocity_px_per_s=0.0 if self._is_locked else speed,
             effective_cutoff=eff_cutoff,
+            is_locked=self._is_locked,
+            is_element_locked=self._is_element_locked,
+            locked_duration_ms=self._locked_ms(tf),
         )

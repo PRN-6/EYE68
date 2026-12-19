@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -44,8 +45,13 @@ from desktop.hotkey import GlobalHotkeyManager
 from desktop.single_instance import SingleInstanceGuard
 from desktop.startup import get_startup_enabled, set_startup_enabled
 from desktop.tray import Eye68TrayIcon
+from interaction.click_executor import ClickExecutor
+from interaction.element_detector import DetectedElement, ElementDetector
+from interaction.gesture_controller import GestureEventType
+from overlay.discovery_overlay import DiscoveryRingOverlay
 from overlay.virtual_cursor import VirtualCursorOverlay, get_win32_ex_style
 from tracking.face_tracker import FaceTracker
+from tracking.hand_tracker import HandTrackerWorker
 from tracking.pipeline import TrackingPipeline
 from ui.dashboard import DashboardWindow
 
@@ -242,10 +248,30 @@ class Eye68Controller(QObject):
             screen=self.screen_info,
             on_camera_state=self._on_camera_state,
         )
+        self.hand_tracker = HandTrackerWorker(self.pipeline.camera, self.settings.interaction)
+        self.element_detector = ElementDetector()
+        self.click_executor = ClickExecutor(enabled=self.settings.interaction.enable_click_actions)
         self.overlay = VirtualCursorOverlay(self.settings.overlay, self.screen_info)
+        self.discovery_overlay = DiscoveryRingOverlay(self.screen_info, self.settings.overlay.color_hex)
         self.dashboard = DashboardWindow(self.settings, self.screen_info)
         self.tray = Eye68TrayIcon(self)
+        self.tray.set_click_actions_checked(self.settings.interaction.enable_click_actions)
         self.hotkey = GlobalHotkeyManager(self._on_emergency_hotkey)
+
+        # Discovery ring & element selection state (updated strictly on UI thread).
+        self._scan_lock = threading.Lock()
+        self._scan_seq: int = 0
+        self._active_scan_id: int = 0
+        self._pending_scan: tuple[int, list[DetectedElement]] | None = None
+        self._ring_active: bool = False
+        self._ring_center_phys: tuple[float, float] = (0.0, 0.0)
+        self._ring_scanning: bool = False
+        self._detected_elements: list[DetectedElement] = []
+        self._selected_element_idx: int = -1
+        self._cursor_phys: tuple[float, float] = (
+            self.screen_info.physical_width * 0.5,
+            self.screen_info.physical_height * 0.5,
+        )
 
         self._cal_window: CalibrationWindow | None = None
         self._acc_window: AccuracyTestWindow | None = None
@@ -308,6 +334,7 @@ class Eye68Controller(QObject):
         self.screen_info = ScreenInfo.from_qscreen(self.qscreen)
         self.pipeline.set_screen(self.screen_info)
         self.overlay.update_settings(self.settings.overlay, self.screen_info)
+        self.discovery_overlay.set_screen(self.screen_info)
         self.dashboard.set_screen_info(self.screen_info)
 
     def _on_monitor_changed(self, monitor_name: str) -> None:
@@ -344,6 +371,7 @@ class Eye68Controller(QObject):
         self.tray.calibrate_requested.connect(self._tray_calibrate)
         self.tray.settings_requested.connect(self.dashboard.show_settings_tab)
         self.tray.toggle_overlay_requested.connect(self._tray_toggle_overlay)
+        self.tray.toggle_click_actions_requested.connect(self._tray_toggle_clicks)
         self.tray.exit_requested.connect(self.exit_app)
 
         self.app.aboutToQuit.connect(self.shutdown)
@@ -400,6 +428,84 @@ class Eye68Controller(QObject):
         self._on_overlay_toggled(new_state)
         self.settings.save()
 
+    def _tray_toggle_clicks(self, enabled: bool) -> None:
+        self.settings.interaction.enable_click_actions = bool(enabled)
+        self.click_executor.enabled = bool(enabled)
+        self.dashboard.set_click_actions_checkbox(bool(enabled))
+        self.settings.save()
+
+    def _clear_discovery_ring(self) -> None:
+        self._ring_active = False
+        self._ring_scanning = False
+        self._detected_elements = []
+        self._selected_element_idx = -1
+        self._active_scan_id = 0
+        self.discovery_overlay.clear()
+
+    def _trigger_discovery_scan(self, center_x: float, center_y: float) -> None:
+        if not self.settings.interaction.enable_discovery_ring:
+            return
+        self._scan_seq += 1
+        scan_id = self._scan_seq
+        self._active_scan_id = scan_id
+        self._ring_active = True
+        self._ring_scanning = True
+        self._ring_center_phys = (float(center_x), float(center_y))
+        self._detected_elements = []
+        self._selected_element_idx = -1
+
+        def _on_done(rid: int, elems: list[DetectedElement]) -> None:
+            with self._scan_lock:
+                self._pending_scan = (rid, elems)
+
+        self.discovery_overlay.update_state(
+            center_phys=self._ring_center_phys,
+            radius_phys=float(self.settings.interaction.ring_radius_px),
+            elements=[],
+            selected_index=-1,
+            scanning=True,
+        )
+        self.element_detector.request_scan(
+            request_id=scan_id,
+            center_x=center_x,
+            center_y=center_y,
+            radius_px=float(self.settings.interaction.ring_radius_px),
+            max_elements=int(self.settings.interaction.max_detected_elements),
+            callback=_on_done,
+        )
+
+    def _handle_pinch_cycle(self, now_ts: float) -> None:
+        if not self._ring_active:
+            self._trigger_discovery_scan(self._cursor_phys[0], self._cursor_phys[1])
+            return
+        if not self._detected_elements:
+            if not self._ring_scanning:
+                self._trigger_discovery_scan(self._ring_center_phys[0], self._ring_center_phys[1])
+            return
+        self._selected_element_idx = (self._selected_element_idx + 1) % len(self._detected_elements)
+        elem = self._detected_elements[self._selected_element_idx]
+        ex, ey = elem.center_phys
+        self.pipeline.snap_to_element(ex, ey, now_ts)
+        self._cursor_phys = (ex, ey)
+        self.overlay.update_cursor_physical(ex, ey, fade_opacity=1.0, is_frozen=False)
+        self.discovery_overlay.update_state(
+            center_phys=self._ring_center_phys,
+            radius_phys=float(self.settings.interaction.ring_radius_px),
+            elements=self._detected_elements,
+            selected_index=self._selected_element_idx,
+            scanning=False,
+        )
+        logger.info("Snapped virtual cursor to element %d/%d: %s", self._selected_element_idx + 1, len(self._detected_elements), elem.label)
+
+    def _handle_finger_click(self, double: bool) -> None:
+        if 0 <= self._selected_element_idx < len(self._detected_elements):
+            tx, ty = self._detected_elements[self._selected_element_idx].center_phys
+        else:
+            tx, ty = self._cursor_phys
+        fired = self.click_executor.click(tx, ty, double=double)
+        if fired:
+            self.discovery_overlay.trigger_ripple(tx, ty, double=double)
+
     def _on_camera_state(self, state: CameraState, _message: str) -> None:
         self._last_camera_state = state
 
@@ -435,13 +541,19 @@ class Eye68Controller(QObject):
             )
             return
         self._last_frame_id = -1
+        self._clear_discovery_ring()
         self.pipeline.start()
+        if self.settings.interaction.enable_hand_gestures:
+            self.hand_tracker.start()
+        self.element_detector.start()
         self._poll_timer.start()
         self.dashboard.set_running_state(True, "TRACKING")
         self.tray.set_running(True, "Tracking")
 
     def stop_tracking(self, status_label: str = "STOPPED") -> None:
         self._poll_timer.stop()
+        self.hand_tracker.stop()
+        self._clear_discovery_ring()
         self.pipeline.stop()
         self.overlay.hide()
         self.dashboard.set_running_state(False, status_label)
@@ -577,6 +689,15 @@ class Eye68Controller(QObject):
     def _on_settings_changed(self) -> None:
         self.pipeline.apply_filter_settings()
         self.overlay.update_settings(self.settings.overlay, self.screen_info)
+        self.click_executor.enabled = bool(self.settings.interaction.enable_click_actions)
+        self.tray.set_click_actions_checked(bool(self.settings.interaction.enable_click_actions))
+        if not self.settings.interaction.enable_discovery_ring:
+            self._clear_discovery_ring()
+        if self.pipeline.is_running:
+            if self.settings.interaction.enable_hand_gestures:
+                self.hand_tracker.start()
+            else:
+                self.hand_tracker.stop()
         self.settings.save()
 
     def _on_tick(self) -> None:
@@ -592,14 +713,57 @@ class Eye68Controller(QObject):
         elif self.pipeline.is_running:
             self.dashboard.set_running_state(True, "TRACKING")
 
+        now_ui = time.perf_counter()
+
+        # Consume finished background UIA element scan on the UI thread.
+        pending = None
+        with self._scan_lock:
+            if self._pending_scan is not None:
+                pending = self._pending_scan
+                self._pending_scan = None
+        if pending is not None:
+            rid, elems = pending
+            if rid == self._active_scan_id and self._ring_active:
+                self._ring_scanning = False
+                self._detected_elements = elems
+                self._selected_element_idx = -1
+                self.discovery_overlay.update_state(
+                    center_phys=self._ring_center_phys,
+                    radius_phys=float(self.settings.interaction.ring_radius_px),
+                    elements=self._detected_elements,
+                    selected_index=-1,
+                    scanning=False,
+                )
+
+        # Drain hand gesture events (pinch cycle + one-finger click / double-click).
+        hand_snap = self.hand_tracker.get_latest_snapshot()
+        if self._cal_window is None and self._acc_window is None and self.settings.interaction.enable_hand_gestures:
+            for ev in self.hand_tracker.drain_events(now_ui):
+                if ev.event_type == GestureEventType.PINCH_CYCLE:
+                    self._handle_pinch_cycle(now_ui)
+                elif ev.event_type == GestureEventType.SINGLE_CLICK:
+                    self._handle_finger_click(double=False)
+                elif ev.event_type == GestureEventType.DOUBLE_CLICK:
+                    self._handle_finger_click(double=True)
+
         snap = self.pipeline.get_latest_snapshot()
         if snap is None:
             return
 
         is_new_frame = snap.frame_id != self._last_frame_id
+        elem_text = "—"
+        if self._ring_scanning:
+            elem_text = "Scanning…"
+        elif self._ring_active:
+            if 0 <= self._selected_element_idx < len(self._detected_elements):
+                el = self._detected_elements[self._selected_element_idx]
+                elem_text = f"{self._selected_element_idx + 1}/{len(self._detected_elements)}: {el.label}"
+            else:
+                elem_text = f"{len(self._detected_elements)} detected (pinch to cycle)"
+
         if is_new_frame:
             self._last_frame_id = snap.frame_id
-            self.dashboard.update_telemetry(snap)
+            self.dashboard.update_telemetry(snap, hand_snapshot=hand_snap, elements_text=elem_text)
             if self.pipeline.is_running:
                 self.tray.set_running(True, f"Tracking ({snap.processing_fps:.0f} FPS)")
             if self._cal_window is not None:
@@ -611,12 +775,33 @@ class Eye68Controller(QObject):
 
         if self._cal_window is not None or self._acc_window is not None:
             self.overlay.hide()
+            self._clear_discovery_ring()
             return
 
-        stab = snap.stabilized if is_new_frame else self.pipeline.tick_fade(time.perf_counter())
+        stab = snap.stabilized if is_new_frame else self.pipeline.tick_fade(now_ui)
+        if not stab.is_element_locked:
+            self._cursor_phys = (stab.x, stab.y)
+
+        # Manage discovery ring lifecycle automatically from fixation-lock state.
+        if not stab.valid or not self.settings.interaction.enable_discovery_ring:
+            if self._ring_active:
+                self._clear_discovery_ring()
+        elif stab.is_locked and stab.locked_duration_ms >= float(self.settings.interaction.ring_appear_delay_ms):
+            if not self._ring_active:
+                self._trigger_discovery_scan(stab.x, stab.y)
+            elif self._ring_scanning:
+                # Animate radar sweep while scan is running.
+                self.discovery_overlay.update()
+        elif not stab.is_locked and self._ring_active:
+            self._clear_discovery_ring()
+
+        # Keep click ripple animated smoothly even when ring itself is stationary.
+        if self.discovery_overlay.isVisible() and (now_ui - self.discovery_overlay._ripple_start_ts) <= 0.48:
+            self.discovery_overlay.update()
+
         self.overlay.update_cursor_physical(
-            phys_x=stab.x,
-            phys_y=stab.y,
+            phys_x=self._cursor_phys[0] if stab.is_element_locked else stab.x,
+            phys_y=self._cursor_phys[1] if stab.is_element_locked else stab.y,
             fade_opacity=stab.opacity,
             is_frozen=stab.is_frozen,
         )
@@ -637,6 +822,9 @@ class Eye68Controller(QObject):
             self._cal_window.close()
         if self._acc_window is not None:
             self._acc_window.close()
+        self.hand_tracker.stop()
+        self.element_detector.stop()
+        self.discovery_overlay.clear()
         self.overlay.hide()
         self.pipeline.stop()
         self.settings.save()

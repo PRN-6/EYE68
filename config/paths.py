@@ -90,6 +90,10 @@ def default_model_path() -> Path:
     return resolve_asset(Path("models") / "face_landmarker.task")
 
 
+def default_hand_model_path() -> Path:
+    return resolve_asset(Path("models") / "hand_landmarker.task")
+
+
 def app_icon_path() -> Path:
     ico = resolve_asset(Path("assets") / "eye68.ico")
     if ico.is_file():

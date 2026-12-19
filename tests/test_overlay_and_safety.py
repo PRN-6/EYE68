@@ -14,8 +14,8 @@ from config.settings import OverlaySettings, ScreenInfo
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_phase1_never_calls_mouse_injection_or_hide_apis() -> None:
-    """Static audit: guarantee Phase 1 never moves, hides, replaces, or clicks OS cursor."""
+def test_only_click_executor_may_dispatch_os_click_events() -> None:
+    """Safety isolation audit: gaze/overlay/UI modules never call OS mouse-injection APIs."""
     forbidden = [
         r"\bSetCursorPos\b",
         r"\bmouse_event\b",
@@ -26,10 +26,11 @@ def test_phase1_never_calls_mouse_injection_or_hide_apis() -> None:
         r"\bQCursor\.setPos\b",
     ]
     pattern = re.compile("|".join(forbidden))
+    allowed_rel = Path("interaction") / "click_executor.py"
     py_files = [
         p
         for p in PROJECT_ROOT.rglob("*.py")
-        if ".venv" not in p.parts and "tests" not in p.parts
+        if ".venv" not in p.parts and "tests" not in p.parts and p.relative_to(PROJECT_ROOT) != allowed_rel
     ]
     assert py_files, "Expected Python source files in project"
     offenders: list[str] = []
@@ -37,7 +38,7 @@ def test_phase1_never_calls_mouse_injection_or_hide_apis() -> None:
         text = path.read_text(encoding="utf-8")
         for m in pattern.finditer(text):
             offenders.append(f"{path.relative_to(PROJECT_ROOT)}: {m.group(0)}")
-    assert not offenders, f"Forbidden OS cursor control APIs found: {offenders}"
+    assert not offenders, f"Forbidden OS cursor control APIs outside click_executor.py: {offenders}"
 
 
 def test_virtual_cursor_overlay_styles_and_opacity() -> None:

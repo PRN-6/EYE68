@@ -50,6 +50,12 @@ if not exist "models\face_landmarker.task" (
     if errorlevel 1 exit /b 1
 )
 
+if not exist "models\hand_landmarker.task" (
+    echo Downloading MediaPipe Hand Landmarker model for offline gesture tracking ...
+    powershell -NoProfile -Command "Invoke-WebRequest -Uri 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task' -OutFile 'models\hand_landmarker.task' -UseBasicParsing"
+    if errorlevel 1 exit /b 1
+)
+
 if not exist "assets\eye68.ico" (
     ".venv\Scripts\python.exe" "assets\make_icon.py"
 )

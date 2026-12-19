@@ -78,6 +78,19 @@ class TrackingPipeline:
         return self._gaze_backend
 
     @property
+    def camera(self) -> CameraCapture:
+        return self._camera
+
+    def snap_to_element(self, phys_x: float, phys_y: float, timestamp: float | None = None) -> StabilizedGaze:
+        ts = time.perf_counter() if timestamp is None else float(timestamp)
+        with self._lock:
+            return self._stabilizer.snap_to_element(phys_x, phys_y, ts)
+
+    def release_element_lock(self) -> None:
+        with self._lock:
+            self._stabilizer.release_element_lock()
+
+    @property
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
