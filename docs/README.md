@@ -12,16 +12,16 @@ docs/
 ├── UPDATES.md                         # Added / Updated / Changed log (per commit)
 ├── architecture/
 │   ├── OVERVIEW.md                    # Pipeline diagram, threads, DPI, paths, GazeBackend, safety isolation
-│   ├── DECISIONS.md                   # Architecture Decision Records (ADRs 001–016)
+│   ├── DECISIONS.md                   # Architecture Decision Records (ADRs 001–017)
 │   └── ROADMAP.md                     # Current status, known limitations & next phases
 ├── guides/
 │   ├── USER_GUIDE.md                  # Everyday use: calibration, drift fix, grid mode, gestures, tray & hotkey
-│   ├── DEVELOPMENT.md                 # Dev setup, CLI flags, 52 tests, benchmarks, coding conventions
+│   ├── DEVELOPMENT.md                 # Dev setup, CLI flags, 56 tests, benchmarks, coding conventions
 │   └── PACKAGING_AND_RELEASE.md       # Nuitka/PyInstaller builds, self-test, Inno Setup, release CI
 └── reference/
     ├── CALIBRATION_AND_MATH.md        # Landmarks, sub-pixel pupil, MobileOne-S0 hybrid, regression, drift & Jump-and-Park
     ├── INTERACTION_AND_GESTURES.md    # Batched UIA detector, open-hand move, pinch cycle, click isolation
-    └── GRID_MODE.md                   # Optional R×C grid overlay & circle-overlap cell selection
+    └── GRID_MODE.md                   # Calibration-anchored R×C grid overlay, overlap & smooth glide
 ```
 
 ## Find What You Need
@@ -34,7 +34,7 @@ docs/
 | Inspect eye/pose, MobileOne-S0 hybrid, regression, drift & smoothing math | [reference/CALIBRATION_AND_MATH.md](./reference/CALIBRATION_AND_MATH.md) |
 | Understand UIA `FindAllBuildCache`, open-hand move, pinch cycle, or click isolation | [reference/INTERACTION_AND_GESTURES.md](./reference/INTERACTION_AND_GESTURES.md) |
 | Understand R×C Grid Mode cell overlap & full-cell scanning | [reference/GRID_MODE.md](./reference/GRID_MODE.md) |
-| Set up a dev environment, run tests (`52 passed`), or benchmark | [guides/DEVELOPMENT.md](./guides/DEVELOPMENT.md) |
+| Set up a dev environment, run tests (`56 passed`), or benchmark | [guides/DEVELOPMENT.md](./guides/DEVELOPMENT.md) |
 | Build `EYE68.exe` / `EYE68-Setup-x64.exe` or review packaging findings | [guides/PACKAGING_AND_RELEASE.md](./guides/PACKAGING_AND_RELEASE.md) |
 | Learn *why* a technical decision was made | [architecture/DECISIONS.md](./architecture/DECISIONS.md) |
 | Check known limitations or roadmap phases | [architecture/ROADMAP.md](./architecture/ROADMAP.md) |

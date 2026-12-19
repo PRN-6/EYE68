@@ -35,7 +35,7 @@ To include Nuitka/PyInstaller packaging tools, run `setup.bat --with-build`. See
    ```powershell
    .\.venv\Scripts\python.exe -m pytest -v
    ```
-   (Latest verified baseline: **`52 passed`**.)
+   (Latest verified baseline: **`56 passed`**.)
 5. If your change affects tracking latency, FPS, CPU, or RAM, run `benchmark.py` and include measured results.
 6. If your change affects packaging or native desktop integration, run `build.bat` (or `main.py --self-test --self-test-out selftest.json`).
 7. Update `CHANGELOG.md` and `docs/UPDATES.md`, then open a PR using `.github/PULL_REQUEST_TEMPLATE.md`.

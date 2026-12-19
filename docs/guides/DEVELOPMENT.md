@@ -43,18 +43,18 @@ User settings, calibration profiles, accuracy/benchmark reports, and rotating lo
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Latest verified result (2026-12-19, Windows 11, Python 3.12.10): **`52 passed in 9.10s`**.
+Latest verified result (2026-12-19, Windows 11, Python 3.12.10): **`56 passed in 10.05s`**.
 
 For headless CI runs, set `$env:QT_QPA_PLATFORM = "offscreen"`. Native Win32 `GWL_EXSTYLE` checks run when `QT_QPA_PLATFORM=windows`.
 
-### Test Suite Coverage (8 Modules, 52 Tests)
+### Test Suite Coverage (8 Modules, 56 Tests)
 
 | Test Module | Tests | Coverage |
 | --- | ---: | --- |
 | `tests/test_calibration_and_regression.py` | 8 | 9/16/25 grid generation, MAD pruning, Polynomial vs Ridge vs Poly-Ridge vs **RBF KernelRidge**, JSON roundtrip, drift correction, `CalibrationSession` rejections, `AccuracyTestSession` metrics |
 | `tests/test_coordinate_mapping.py` | 6 | `ScreenInfo` DPI roundtrips (100%–200%, negative origins), clamping, `AppSettings` JSON roundtrip |
 | `tests/test_desktop_integration.py` | 7 | `%LOCALAPPDATA%\EYE68`, bundled assets, hotkey parser, HKCU startup toggle (default off), single-instance guard, negative-origin multi-monitor mapping, tray initialization |
-| `tests/test_grid_mode.py` | 7 | Grid partitioning, circle-rect overlap area accuracy, border selection, `GridSettings` roundtrip, Win32 overlay styles |
+| `tests/test_grid_mode.py` | 11 | Grid partitioning, overlap area accuracy, border selection & hysteresis, smoothstep glide interpolation, calibration-anchored corner snapping, RBF anchor inference, `GridSettings` roundtrip, Win32 overlay styles |
 | `tests/test_interaction.py` | 8 | Element dedupe & wrapper pruning, non-overlapping badges, probe offsets, pinch hysteresis, post-pinch click guard, open-hand move / fist-lock, 1-finger click/double-click, `ClickExecutor` disabled & dry-run safety |
 | `tests/test_one_euro.py` | 9 | 1D smoothing, 2D saccade tracking, outlier rejection vs confirmed saccades, blink freeze/fade/clamp, confidence-adaptive smoothing, Jump-and-Park fixation-lock, open-hand gating |
 | `tests/test_overlay_and_safety.py` | 2 | Safety-isolation audit (only `interaction/click_executor.py` may call OS click APIs), `VirtualCursorOverlay` Win32 extended styles & opacity |

@@ -474,8 +474,14 @@ class ElementDetector:
         offsets = self._probe_offsets(cx, cy, radius, clip_rect)
 
         if clip_rect is not None:
+            cl, ct, cr, cb = clip_rect
+
             def in_region(l: int, t: int, r: int, b: int) -> bool:
-                return _rects_intersect((l, t, r, b), clip_rect)
+                # Strict cell ownership: only elements whose center falls inside THIS grid cell
+                # get returned and numbered (no bleed from neighboring cells).
+                ecx = 0.5 * (l + r)
+                ecy = 0.5 * (t + b)
+                return cl <= ecx < cr and ct <= ecy < cb
         else:
             def in_region(l: int, t: int, r: int, b: int) -> bool:
                 return _circle_intersects_rect(cx, cy, radius, l, t, r, b)

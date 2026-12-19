@@ -65,3 +65,7 @@ Short records explaining non-obvious design choices in EYE68.
 ## ADR-016: Optional `R×C` Grid Mode & Batched UIA `FindAllBuildCache`
 - **Context:** Dense desktop apps and slight residual gaze inaccuracy make pixel-precise targeting harder than region selection; recursive per-node UIA RPCs are slow.
 - **Decision:** Add optional `GridOverlay` (`4×4` default, off by default, toggleable in dashboard/tray) selecting the cell with highest circle-rectangle overlap area (with border-flicker hysteresis), and upgrade `ElementDetector` to issue a single batched `FindAllBuildCache` per top-level window with optional full-cell `clip_rect` scanning and wrapper pruning.
+
+## ADR-017: Calibration-Anchored Grid Matching, Dwell Hysteresis & Smoothstep Glide
+- **Context:** Regression predictions near extreme screen corners can pull slightly inward even when the user's raw gaze features closely match their corner calibration samples, and instantaneous cell jumps feel twitchy.
+- **Decision:** Persist per-target design-space centroids in `CalibrationProfile.calibration_anchors` (and infer them backward-compatibly from `model.x_fit` for older RBF profiles). Blend Gaussian anchor similarity (with slightly broader sigma on higher-error corner targets) with `cv_mean_px`-scaled circle-overlap area, require `switch_margin=0.14` + `cell_switch_dwell_ms=220 ms` before switching cells, run One Euro filtering strictly once per frame, and animate `VirtualCursorOverlay` with a 60 Hz smoothstep ease-in-out glide (`cursor_glide_ms=420 ms`).

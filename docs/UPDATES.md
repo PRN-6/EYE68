@@ -7,6 +7,29 @@ A chronological, module-level tracker so contributors can quickly see **what was
 
 ---
 
+## Commit `e5b99b3` — Calibration-anchored gaze grid selection & cursor smoothing (2026-12-19)
+
+### Added
+
+| Path | What Was Added | Notes |
+| --- | --- | --- |
+| `calibration/calibrator.py` | `CalibrationProfile.calibration_anchors` | Saves per-target design-space centroids (`centroid_design`), `cv_error_px`, sample count, and mean predicted `(pred_u, pred_v)` in profile JSON. |
+| `overlay/grid_overlay.py` | `CalibrationAnchor`, `build_calibration_anchors()`, `select_grid_cell_calibrated()` | Matches live design-space features against calibration target centroids (with backward-compatible inference from `model.x_fit` for older RBF profiles), scales overlap radius from `cv_mean_px`, and blends Gaussian anchor probabilities with overlap fractions (broader sigma on high-error corner targets). Exported from `overlay/__init__.py`. |
+| `config/settings.py` | `GridSettings.switch_margin=0.14`, `cell_switch_dwell_ms=220.0`, `cursor_glide_ms=420.0`, `use_calibration_matching=True` | Adds hysteresis, dwell delay, smooth glide timing, and toggle for calibration-anchored matching. |
+| `overlay/virtual_cursor.py` | `tick_animation()`, `smooth_glide`, `glide_ms`, `now_ts` | Calm smoothstep ease-in-out glide (`t^2 * (3 - 2t)`) advanced at 60 Hz UI refresh rate. |
+| `tests/test_grid_mode.py` | 4 new tests (total `11`) | Covers border-flicker hysteresis, smooth glide interpolation/settling, inward-corner anchor snapping, and backward-compatible RBF anchor inference. |
+
+### Changed / Updated
+
+| Path | What Changed | Why |
+| --- | --- | --- |
+| `filters/one_euro.py` | Computes confidence-adaptive One Euro filter **strictly once per frame**; softens steering cutoff slightly in open-hand mode (`min_cutoff_eff ≥ max(0.55, 1.15 * min_cutoff)`, `beta_eff ≥ max(0.004, 1.2 * beta)`). | Keeps `dt` and derivative velocity accurate across every mode and prevents cursor whipping across cells while steering. |
+| `main.py` | Loads calibration grid anchors (`_refresh_grid_anchors()`), adds pending-cell dwell timer (`cell_switch_dwell_ms`), switches Grid Mode to `select_grid_cell_calibrated()`, and drives smoothstep `tick_animation()` / `smooth_glide`. | Prevents cell border flicker and delivers calm, accurate grid transitions. |
+| `ui/dashboard.py` | Added **Cell hold delay (ms)** (`0`–`800`), **Cursor glide time (ms)** (`120`–`1000`), and calibration-matching toggle in Grid Mode settings. | Exposes grid stability & glide tuning directly in the UI. |
+| `tests/test_one_euro.py` | Expanded assertions for single-pass calm steering behavior. | Verifies updated filter contract. |
+
+---
+
 ## Commit `a3e87e1` — Gaze grid mode overlay and refined interaction, detection, and smoothing (2026-12-19)
 
 ### Added
@@ -69,6 +92,7 @@ A chronological, module-level tracker so contributors can quickly see **what was
 
 ## Earlier Commits
 
+- **`859018a`** — Reorganized `docs/` into `architecture/`, `guides/`, and `reference/`, removed 5 duplicate flat markdown files, added `docs/reference/GRID_MODE.md`, and updated root docs & `.github/` templates.
 - **`bae3282`** — Updated docs and changelog for desktop packaging (`30 passed`).
 - **`ba03e12`** — Added Windows desktop integration (`desktop/`: single-instance guard, system tray, global hotkey `Ctrl+Alt+Shift+E`, opt-in HKCU startup), `assets/` icon generator, `packaging/` (`eye68.spec`, `version_info.txt`), `setup.bat`, `run-dev.bat`, `build.bat`, `installer.iss`, `.github/workflows/windows-release.yml`, and `tests/test_desktop_integration.py`.
 - **`b7705d7`** — Added `config/paths.py` (dev/Nuitka/PyInstaller resolution & `%LOCALAPPDATA%\EYE68`), `THIRD_PARTY_NOTICES.txt`, and updated `LICENSE`.
@@ -81,8 +105,8 @@ A chronological, module-level tracker so contributors can quickly see **what was
 
 ## Latest Verification Snapshot (2026-12-19)
 
-- **Unit tests:** `.\.venv\Scripts\python.exe -m pytest -v` → **`52 passed in 9.10s`** across 8 test modules (including hybrid MobileOne-S0, RBF KernelRidge & drift correction, Grid Mode, batched UIA dedupe/badges, open-hand & post-pinch gesture guards, fixation-lock Jump-and-Park, desktop integration, Win32 overlay styles, and `SendInput` isolation audit).
-- **Compiled build self-test (`dist/selftest.json`, pre-Phase-2 PyInstaller bundle):** `all_required_passed: true` (`EYE68-Setup-x64.exe` `145,368,449` bytes). *(Rebuild after `a3e87e1` so `hand_landmarker.task`, `mobileone_s0_gaze.onnx`, `uiautomation`, and Grid Mode are verified in the bundle.)*
+- **Unit tests:** `.\.venv\Scripts\python.exe -m pytest -v` → **`56 passed in 10.05s`** across 8 test modules (including calibration-anchored grid selection, smoothstep glide, border hysteresis, hybrid MobileOne-S0, RBF KernelRidge & drift correction, batched UIA dedupe/badges, open-hand & post-pinch gesture guards, desktop integration, Win32 overlay styles, and `SendInput` isolation audit).
+- **Compiled build self-test (`dist/selftest.json`, pre-Phase-2 PyInstaller bundle):** `all_required_passed: true` (`EYE68-Setup-x64.exe` `145,368,449` bytes). *(Rebuild after `e5b99b3` so `hand_landmarker.task`, `mobileone_s0_gaze.onnx`, `uiautomation`, and Grid Mode are verified in the bundle.)*
 - **Live benchmark (`data/reports/benchmark_20261219_142106.json`, pre-MobileOne/Phase-2 baseline):**
   - `640×480` MSMF: `30.21` cam FPS, `29.99` proc FPS, `8.03 ms` inf mean (`9.80 ms` p95), `12.04 ms` latency mean (`16.45 ms` p95), `3.9%` norm. CPU, `388.8 MB` RSS.
   - `1280×720` MSMF: `30.22` cam FPS, `30.02` proc FPS, `9.14 ms` inf mean (`10.93 ms` p95), `14.60 ms` latency mean (`19.00 ms` p95), `8.8%` norm. CPU, `407.5 MB` RSS.

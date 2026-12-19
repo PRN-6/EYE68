@@ -274,6 +274,24 @@ def test_build_calibration_anchors_infers_existing_rbf_profile() -> None:
     assert 0.85 <= sigma_d <= 2.4
 
 
+def test_strict_grid_cell_ownership_excludes_neighbor_elements() -> None:
+    from interaction.element_detector import _dedupe_and_sort
+
+    # Grid cell R2C2: [480, 270, 960, 540]
+    cl, ct, cr, cb = 480, 270, 960, 540
+    in_cell = lambda l, t, r, b: cl <= 0.5 * (l + r) < cr and ct <= 0.5 * (t + b) < cb
+    raw = [
+        ("Inside Left", "Button", 500, 300, 620, 325),      # center (560, 312) -> IN
+        ("Inside Right", "Button", 800, 300, 950, 325),     # center (875, 312) -> IN
+        ("Border Straddle Right", "Button", 940, 350, 1120, 375),  # center (1030, 362) -> OUT (belongs to R2C3!)
+        ("Border Straddle Bottom", "Button", 600, 530, 740, 575),  # center (670, 552) -> OUT (belongs to R3C2!)
+        ("Border Straddle In", "Button", 900, 400, 1000, 425),     # center (950, 412) -> IN
+    ]
+    elems = _dedupe_and_sort(raw, cx=720.0, cy=405.0, max_elements=60, region_filter=in_cell)
+    assert [e.name for e in elems] == ["Inside Left", "Inside Right", "Border Straddle In"]
+    assert [e.element_id for e in elems] == [1, 2, 3]
+
+
 def test_grid_settings_roundtrip(tmp_path) -> None:
     path = tmp_path / "settings.json"
     s = AppSettings()

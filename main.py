@@ -279,6 +279,8 @@ class Eye68Controller(QObject):
         self._ring_active: bool = False
         self._ring_center_phys: tuple[float, float] = (0.0, 0.0)
         self._ring_radius_phys: float = float(self.settings.interaction.ring_radius_px)
+        self._ring_clip_rect_phys: tuple[int, int, int, int] | None = None
+        self._ring_hold_anchor: bool = True
         self._ring_scanning: bool = False
         self._ring_pinned_until_ts: float = 0.0
         self._detected_elements: list[DetectedElement] = []
@@ -287,6 +289,7 @@ class Eye68Controller(QObject):
         self._active_grid_frac: float = 0.0
         self._pending_grid_cell: GridCell | None = None
         self._pending_grid_since_ts: float = 0.0
+        self._last_scanned_grid_cell_idx: int | None = None
         self._grid_anchors: list[CalibrationAnchor] = []
         self._grid_anchor_sigma: float = 1.3
         self._grid_cv_mean_px: float = 0.0
@@ -500,9 +503,12 @@ class Eye68Controller(QObject):
     def _clear_discovery_ring(self) -> None:
         self._ring_active = False
         self._ring_scanning = False
+        self._ring_clip_rect_phys = None
+        self._ring_hold_anchor = True
         self._detected_elements = []
         self._selected_element_idx = -1
         self._active_scan_id = 0
+        self._last_scanned_grid_cell_idx = None
         self._ring_radius_phys = float(self.settings.interaction.ring_radius_px)
         self.pipeline.release_ring_hold()
         self.discovery_overlay.clear()
@@ -514,6 +520,7 @@ class Eye68Controller(QObject):
         *,
         radius_override: float | None = None,
         clip_rect: tuple[int, int, int, int] | None = None,
+        hold_anchor: bool = True,
     ) -> None:
         if not self.settings.interaction.enable_discovery_ring:
             return
@@ -528,16 +535,19 @@ class Eye68Controller(QObject):
             if radius_override is not None
             else float(self.settings.interaction.ring_radius_px)
         )
+        self._ring_clip_rect_phys = clip_rect
+        self._ring_hold_anchor = bool(hold_anchor)
         self._ring_pinned_until_ts = time.perf_counter() + 0.55
         self._detected_elements = []
         self._selected_element_idx = -1
-        # Pin cursor firmly at the ring center while scanning so it cannot jump away mid-scan.
-        self.pipeline.hold_ring_anchor(
-            center_x,
-            center_y,
-            self._ring_radius_phys,
-            time.perf_counter(),
-        )
+        if self._ring_hold_anchor:
+            # Pin cursor firmly at the ring center while scanning so it cannot jump away mid-scan.
+            self.pipeline.hold_ring_anchor(
+                center_x,
+                center_y,
+                self._ring_radius_phys,
+                time.perf_counter(),
+            )
 
         def _on_done(rid: int, elems: list[DetectedElement]) -> None:
             with self._scan_lock:
@@ -549,6 +559,7 @@ class Eye68Controller(QObject):
             elements=[],
             selected_index=-1,
             scanning=True,
+            clip_rect_phys=self._ring_clip_rect_phys,
         )
         self.element_detector.request_scan(
             request_id=scan_id,
@@ -560,27 +571,35 @@ class Eye68Controller(QObject):
             clip_rect=clip_rect,
         )
 
-    def _trigger_scan_for_current_mode(self, fallback_x: float, fallback_y: float) -> None:
+    def _trigger_scan_for_current_mode(
+        self,
+        fallback_x: float,
+        fallback_y: float,
+        *,
+        hold_anchor: bool = True,
+    ) -> None:
         if self.settings.grid.enabled and self._active_grid_cell is not None:
             cell = self._active_grid_cell
             cx, cy = cell.center_phys
-            clip = cell.rect_tuple if self.settings.grid.scan_full_cell else None
+            # Always restrict Grid Mode scans strictly to elements inside THIS grid cell only!
+            self._last_scanned_grid_cell_idx = cell.index
             self._trigger_discovery_scan(
                 cx,
                 cy,
                 radius_override=cell.enclosing_radius_phys,
-                clip_rect=clip,
+                clip_rect=cell.rect_tuple,
+                hold_anchor=hold_anchor,
             )
             return
-        self._trigger_discovery_scan(fallback_x, fallback_y)
+        self._trigger_discovery_scan(fallback_x, fallback_y, hold_anchor=hold_anchor)
 
     def _handle_pinch_cycle(self, now_ts: float) -> None:
         if not self._ring_active:
-            self._trigger_scan_for_current_mode(self._cursor_phys[0], self._cursor_phys[1])
+            self._trigger_scan_for_current_mode(self._cursor_phys[0], self._cursor_phys[1], hold_anchor=True)
             return
         if not self._detected_elements:
             if not self._ring_scanning:
-                self._trigger_scan_for_current_mode(self._ring_center_phys[0], self._ring_center_phys[1])
+                self._trigger_scan_for_current_mode(self._ring_center_phys[0], self._ring_center_phys[1], hold_anchor=True)
             return
         self._selected_element_idx = (self._selected_element_idx + 1) % len(self._detected_elements)
         elem = self._detected_elements[self._selected_element_idx]
@@ -602,6 +621,7 @@ class Eye68Controller(QObject):
             elements=self._detected_elements,
             selected_index=self._selected_element_idx,
             scanning=False,
+            clip_rect_phys=self._ring_clip_rect_phys,
         )
         logger.info("Snapped virtual cursor to element %d/%d: %s", self._selected_element_idx + 1, len(self._detected_elements), elem.label)
 
@@ -992,22 +1012,24 @@ class Eye68Controller(QObject):
                 self._ring_scanning = False
                 self._detected_elements = elems
                 self._selected_element_idx = -1
-                # Re-pin cursor at the ring center right as scan completes so glancing at
-                # newly highlighted element boxes inside the ring never shifts the cursor.
-                self.pipeline.hold_ring_anchor(
-                    self._ring_center_phys[0],
-                    self._ring_center_phys[1],
-                    self._ring_radius_phys,
-                    now_ui,
-                )
-                self._ring_pinned_until_ts = now_ui + 0.55
-                self._cursor_phys = self._ring_center_phys
+                if self._ring_hold_anchor:
+                    # Re-pin cursor at the ring center right as scan completes so glancing at
+                    # newly highlighted element boxes inside the ring never shifts the cursor.
+                    self.pipeline.hold_ring_anchor(
+                        self._ring_center_phys[0],
+                        self._ring_center_phys[1],
+                        self._ring_radius_phys,
+                        now_ui,
+                    )
+                    self._ring_pinned_until_ts = now_ui + 0.55
+                    self._cursor_phys = self._ring_center_phys
                 self.discovery_overlay.update_state(
                     center_phys=self._ring_center_phys,
                     radius_phys=self._ring_radius_phys,
                     elements=self._detected_elements,
                     selected_index=-1,
                     scanning=False,
+                    clip_rect_phys=self._ring_clip_rect_phys,
                 )
 
         # Sync open-hand move gesture -> unlocks eye movement (fist / lowered = locked dead-still!).
@@ -1018,12 +1040,14 @@ class Eye68Controller(QObject):
             and hand_snap is not None
             and hand_snap.move_cursor_active
         )
-        if self._cal_window is None and self._acc_window is None:
-            self.pipeline.set_move_gesture_active(hand_steering, now_ui)
-            if hand_steering and self._ring_active:
-                self._clear_discovery_ring()
-        else:
+        if self._cal_window is not None or self._acc_window is not None:
             self.pipeline.set_move_gesture_active(False, now_ui)
+        else:
+            self.pipeline.set_move_gesture_active(hand_steering, now_ui)
+            # In free-cursor mode, hide the discovery ring while actively steering.
+            # In Grid Mode, keep the current cell's numbered elements visible until you move cells!
+            if hand_steering and self._ring_active and not self.settings.grid.enabled:
+                self._clear_discovery_ring()
 
         # Drain hand gesture events (pinch cycle + one-finger click / double-click).
         if (
@@ -1086,7 +1110,12 @@ class Eye68Controller(QObject):
         ring_r = float(self.settings.interaction.ring_radius_px)
 
         if grid_enabled and self.grid_overlay.cells:
-            is_steering_grid = bool(stab.valid and (hand_steering or not stab.is_locked) and not self._ring_active)
+            is_steering_grid = bool(
+                stab.valid
+                and (hand_steering or not stab.is_locked)
+                and not stab.is_element_locked
+            )
+            prev_cell_idx = self._active_grid_cell.index if self._active_grid_cell is not None else None
             if is_steering_grid:
                 prof = self.pipeline.profile
                 matching_model = (
@@ -1194,22 +1223,45 @@ class Eye68Controller(QObject):
                     )
                 if self._active_grid_cell is not None and not stab.is_element_locked and not self._ring_active:
                     self._cursor_phys = self._active_grid_cell.center_phys
+
+            # Whenever Grid Mode moves into a confirmed cell, immediately scan & number
+            # ONLY the elements belonging to that grid cell!
+            if (
+                self._active_grid_cell is not None
+                and self.settings.interaction.enable_discovery_ring
+                and stab.valid
+            ):
+                cur_cell = self._active_grid_cell
+                cell_changed = cur_cell.index != prev_cell_idx
+                if cell_changed or self._last_scanned_grid_cell_idx != cur_cell.index:
+                    self._trigger_scan_for_current_mode(
+                        cur_cell.center_phys[0],
+                        cur_cell.center_phys[1],
+                        hold_anchor=not hand_steering,
+                    )
+                elif self._ring_scanning:
+                    self.discovery_overlay.update()
         else:
             if not stab.is_element_locked and not self._ring_active:
                 self._cursor_phys = (stab.x, stab.y)
 
-        # Manage discovery ring lifecycle automatically from fixation-lock state.
-        if not stab.valid or not self.settings.interaction.enable_discovery_ring or hand_steering:
+        # Manage discovery ring lifecycle automatically from fixation-lock state (free mode)
+        # or keep active grid cell's numbered elements visible (grid mode).
+        if not stab.valid or not self.settings.interaction.enable_discovery_ring:
             if self._ring_active:
                 self._clear_discovery_ring()
-        elif stab.is_locked and stab.locked_duration_ms >= float(self.settings.interaction.ring_appear_delay_ms):
-            if not self._ring_active:
-                self._trigger_scan_for_current_mode(stab.x, stab.y)
-            elif self._ring_scanning:
-                # Animate radar sweep while scan is running.
-                self.discovery_overlay.update()
-        elif not stab.is_locked and self._ring_active and now_ui >= self._ring_pinned_until_ts:
-            self._clear_discovery_ring()
+        elif not grid_enabled:
+            if hand_steering:
+                if self._ring_active:
+                    self._clear_discovery_ring()
+            elif stab.is_locked and stab.locked_duration_ms >= float(self.settings.interaction.ring_appear_delay_ms):
+                if not self._ring_active:
+                    self._trigger_scan_for_current_mode(stab.x, stab.y)
+                elif self._ring_scanning:
+                    # Animate radar sweep while scan is running.
+                    self.discovery_overlay.update()
+            elif not stab.is_locked and self._ring_active and now_ui >= self._ring_pinned_until_ts:
+                self._clear_discovery_ring()
 
         # Keep click ripple animated smoothly even when ring itself is stationary.
         if self.discovery_overlay.isVisible() and (now_ui - self.discovery_overlay._ripple_start_ts) <= 0.48:

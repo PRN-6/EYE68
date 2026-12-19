@@ -41,7 +41,8 @@ A practical guide to launching, calibrating, and using **EYE68** day-to-day on W
 Enable **Grid Mode** from the dashboard **Controls**, **Settings**, or **system tray menu** (`4×4 Grid Mode`):
 
 - Divides the active monitor into an `R×C` grid (configurable `2`–`8` rows/cols, default `4×4`).
-- While steering, a live gaze circle shows which cell contains the largest covered area; the winning cell highlights along with its enclosing circle, snapping the virtual cursor cleanly to the cell center.
+- Matches your live gaze features directly against your **calibration target anchors** (blended with accuracy-weighted circle-overlap area), helping inward-pulled corners still land cleanly in the right cell.
+- Hold gaze briefly on a competing cell (`Cell hold delay`, default `220 ms`, with `0.14` switch margin) to switch without border flicker; the virtual cursor glides smoothly to the cell center (`Cursor glide time`, default `420 ms`).
 - When **Scan full cell** is enabled (default), the UI element detector scans all interactive controls inside the selected cell so you can pinch-cycle straight through dense toolbars or page links.
 
 ## 6. Discovery Ring & Hand Gestures

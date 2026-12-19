@@ -10,13 +10,13 @@
 6. **Personal profiles:** Calibration models are user-, camera-, and seating-distance-specific.
 7. **Single-face / single-hand tracking:** `num_faces=1` and `num_hands=1` keep CPU overhead low; extra faces or hands in frame may disrupt detection.
 8. **UI Automation coverage varies by app:** Custom-drawn canvases, games, and some GPU-rendered UIs expose limited Windows UIA controls to `ElementDetector`.
-9. **Post-Phase-2 rebuild & benchmark pending:** `dist\EYE68-Setup-x64.exe` and `data/reports/benchmark_20261219_142106.json` were captured prior to `ac6a68b` and `a3e87e1`. Rebuild and re-benchmark to measure `mobileone_hybrid_v1` + `HandTrackerWorker` in the packaged executable, and verify the installer on a clean Windows 10/11 VM without Python.
+9. **Post-Phase-2 rebuild & benchmark pending:** `dist\EYE68-Setup-x64.exe` and `data/reports/benchmark_20261219_142106.json` were captured prior to `ac6a68b`, `a3e87e1`, and `e5b99b3`. Rebuild and re-benchmark to measure `mobileone_hybrid_v1` + `HandTrackerWorker` in the packaged executable, and verify the installer on a clean Windows 10/11 VM without Python.
 
 ## Status & Roadmap
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| **Phase 1** | Webcam pipeline, MediaPipe iris + pose tracking, 9/16/25-pt calibration, regression comparison, One Euro Filter, `#D4FF00` virtual cursor overlay, debug dashboard, accuracy test, benchmarks, desktop integration, standalone packaging & installer | Complete (`52 passed` tests; rebuild recommended for latest commits) |
+| **Phase 1** | Webcam pipeline, MediaPipe iris + pose tracking, 9/16/25-pt calibration, regression comparison, One Euro Filter, `#D4FF00` virtual cursor overlay, debug dashboard, accuracy test, benchmarks, desktop integration, standalone packaging & installer | Complete (`56 passed` tests; rebuild recommended for latest commits) |
 | **Hybrid Gaze Upgrade** | MobileOne-S0 Gaze360 ONNX (`mobileone_hybrid_v1`), Timm & Barth sub-pixel pupil refinement, `eyeLook*` blendshapes, `rbf_kernel_ridge`, 4-point Quick Drift Fix, error heatmap dialog, Jump-and-Park stabilization | Implemented & unit-tested (`ac6a68b`); live benchmark refresh pending |
-| **Phase 2 Interaction & Grid Mode** | Batched UIA `FindAllBuildCache` discovery ring, parallel `HandLandmarker` gestures (open-hand move, pinch cycle with post-pinch guard, 1-finger tap click/double-click), isolated `ClickExecutor`, optional `R×C` Grid Mode (`GridOverlay`) | Implemented & unit-tested (`a14c981`, `a3e87e1`); live tuning & packaging verification pending |
+| **Phase 2 Interaction & Grid Mode** | Batched UIA `FindAllBuildCache` discovery ring, parallel `HandLandmarker` gestures (open-hand move, pinch cycle with post-pinch guard, 1-finger tap click/double-click), isolated `ClickExecutor`, optional `R×C` calibration-anchored Grid Mode (`GridOverlay`) & smoothstep cursor glide | Implemented & unit-tested (`a14c981`, `a3e87e1`, `e5b99b3`); live tuning & packaging verification pending |
 | **Phase 3 (Planned)** | Cross-monitor cursor spanning, code signing for SmartScreen, multi-condition accuracy plotting scripts, optional right-click/scroll gestures, GPU/DirectML execution provider option for ONNX Runtime | Planned |

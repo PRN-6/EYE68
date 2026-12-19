@@ -30,6 +30,7 @@ class DiscoveryRingOverlay(QWidget):
             screen.physical_height * 0.5,
         )
         self._radius_phys: float = 140.0
+        self._clip_rect_phys: tuple[int, int, int, int] | None = None
         self._elements: list[DetectedElement] = []
         self._selected_index: int = -1
         self._scanning: bool = False
@@ -67,6 +68,7 @@ class DiscoveryRingOverlay(QWidget):
 
     def clear(self) -> None:
         self._visible_state = False
+        self._clip_rect_phys = None
         self._elements = []
         self._selected_index = -1
         self._scanning = False
@@ -80,10 +82,13 @@ class DiscoveryRingOverlay(QWidget):
         elements: list[DetectedElement],
         selected_index: int,
         scanning: bool,
+        *,
+        clip_rect_phys: tuple[int, int, int, int] | None = None,
     ) -> None:
         self._visible_state = True
         self._center_phys = center_phys
         self._radius_phys = float(radius_phys)
+        self._clip_rect_phys = clip_rect_phys
         self._elements = list(elements)
         self._selected_index = int(selected_index)
         self._scanning = bool(scanning)
@@ -270,14 +275,19 @@ class DiscoveryRingOverlay(QWidget):
             painter.drawRoundedRect(rect, 6.0, 6.0)
             self._draw_badge(painter, sel_badge, elem.element_id, selected=True, has_selection=True)
 
-            # Place compact status pill BELOW the discovery ring so it never covers neighboring items!
+            # Place compact status pill snugly BELOW the active grid cell (or ring) so it never covers items!
+            pill_base_y = (
+                self._phys_to_local(self._clip_rect_phys[0], self._clip_rect_phys[3]).y() + 6.0
+                if self._clip_rect_phys is not None
+                else center.y() + r_log + 6.0
+            )
             short_name = (elem.name or elem.control_type).strip()
             if len(short_name) > 26:
                 short_name = short_name[:25] + "…"
             lbl = f"{elem.element_id}/{len(self._elements)} • {short_name}  |  1-finger tap = click"
             lw = max(170.0, min(self.width() - 8.0, len(lbl) * 5.9 + 18.0))
             lx = max(2.0, min(center.x() - lw * 0.5, self.width() - lw - 2.0))
-            ly = max(2.0, min(self.height() - 24.0, center.y() + r_log + 6.0))
+            ly = max(2.0, min(self.height() - 24.0, pill_base_y))
             pill = QRectF(lx, ly, lw, 20.0)
             painter.setBrush(QColor(16, 18, 22, 238))
             painter.setPen(QPen(self.accent, 1.3))
@@ -285,10 +295,15 @@ class DiscoveryRingOverlay(QWidget):
             painter.setPen(self.accent)
             painter.drawText(pill.adjusted(6, 0, -5, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignCenter, lbl)
         elif self._visible_state and not self._scanning and self._elements:
+            pill_base_y = (
+                self._phys_to_local(self._clip_rect_phys[0], self._clip_rect_phys[3]).y() + 6.0
+                if self._clip_rect_phys is not None
+                else center.y() + r_log + 6.0
+            )
             hint = f"{len(self._elements)} items numbered • Pinch thumb+index to cycle"
             hw = max(215.0, min(self.width() - 8.0, len(hint) * 6.0 + 18.0))
             hx = max(2.0, min(center.x() - hw * 0.5, self.width() - hw - 2.0))
-            hy = max(2.0, min(self.height() - 24.0, center.y() + r_log + 6.0))
+            hy = max(2.0, min(self.height() - 24.0, pill_base_y))
             hpill = QRectF(hx, hy, hw, 20.0)
             painter.setBrush(QColor(16, 18, 22, 220))
             painter.setPen(QPen(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 170), 1.0))
