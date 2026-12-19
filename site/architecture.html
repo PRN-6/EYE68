@@ -4,171 +4,162 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Architecture &amp; Math — EYE68</title>
-  <meta name="description" content="EYE68's decoupled multi-threaded architecture, ASCII data-flow diagram, regression comparison, calibration anchor matching, and hardware limits." />
+  <meta name="description" content="EYE68 decoupled threads, ASCII signal flow, module register, regression CV comparison, calibration anchor matching, and honest hardware limits." />
   <link rel="icon" type="image/png" href="assets/eye68.png" />
   <link rel="stylesheet" href="assets/style.css" />
 </head>
-<body>
+<body class="grid-marks">
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="index.html">
-        <img src="assets/eye68.png" alt="EYE68 Icon" />
-        <span>EYE<span class="accent">68</span></span>
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>EYE68</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a href="index.html">Home</a>
-        <a href="features.html">Features</a>
-        <a class="active" href="architecture.html">Architecture</a>
-        <a href="guide.html">Guide</a>
-        <a href="changelog.html">Changelog</a>
-        <a href="contributing.html">Contribute</a>
+        <a href="index.html"><span class="ix">01</span>Index</a>
+        <a href="features.html"><span class="ix">02</span>System</a>
+        <a class="active" href="architecture.html"><span class="ix">03</span>Architecture</a>
+        <a href="guide.html"><span class="ix">04</span>Field Guide</a>
+        <a href="changelog.html"><span class="ix">05</span>Log</a>
+        <a href="contributing.html"><span class="ix">06</span>Contribute</a>
       </nav>
-      <div class="nav-utils">
-        <a class="px-toggle on" href="https://github.com/PRN-6/EYE/releases" target="_blank" rel="noopener" data-latest-release data-release-label="nav">↓ Download</a>
-        <button class="px-toggle on" type="button" data-toggle-fx>ASCII FX: ON</button>
-        <button class="px-toggle on" type="button" data-toggle-crt>GLOW: ON</button>
+      <div class="nav-right">
+        <span id="nav-coord" class="nav-coord">0000 · 0000</span>
+        <button class="switch-btn on" type="button" data-toggle-fx>RETICLE: ON</button>
       </div>
     </div>
   </header>
 
-  <main class="container">
-    <div class="page-hero">
-      <span class="px-badge cyan">ARCHITECTURE // ADR 001–019</span>
-      <h1 style="margin-top:12px;">ARCHITECTURE &amp; CALIBRATION MATH</h1>
+  <main class="wrap">
+    <section class="page-header">
+      <p class="spec-kicker"><span>PLATE 03</span><span>ADR 001–019</span><span>THREAD TOPOLOGY</span></p>
+      <h1>Decoupled signal<br /><em>architecture.</em></h1>
       <p>
-        Camera capture, face/gaze inference, hand-gesture tracking, UI Automation discovery, and Qt rendering all run on
-        decoupled threads with latest-frame mailboxes — zero queue accumulation and zero UI blocking.
+        Camera capture, neural gaze inference, hand tracking, UI Automation queries, and Qt rendering operate on
+        isolated threads connected via latest-frame mailboxes—zero queue buildup, zero UI blocking.
       </p>
-    </div>
+    </section>
 
-    <section class="section reveal" style="margin-top:0;">
-      <h2>End-to-End ASCII Pipeline</h2>
-      <div class="px-card">
-        <div class="terminal-head">
-          <span class="terminal-dots"><i></i><i></i><i></i></span>
-          <span>dataflow.txt :: DECOUPLED THREADS</span>
-        </div>
-        <pre class="ascii-diagram">
-[CAMERA THREAD]         [TRACKING WORKER]                 [UI THREAD @ 60Hz]
-┌───────────────┐       ┌──────────────────────────┐      ┌──────────────────────────────┐
-│ CameraCapture │──────▶│ FaceLandmarker (478 pts) │      │ Eye68Controller._on_tick()   │
-│ MSMF @ 30 FPS │latest │ + eyeLook* blendshapes   │      │                              │
-│ mailbox (len1)│       │ + HeadPose (solvePnP/4x4)│─────▶│ Calibration-Anchored         │
-└───────┬───────┘       │ + Sub-pixel Pupil Refine │snap  │ Grid Snap (4x4, 220ms dwell) │
-        │               │ + MobileOne-S0 ONNX      │      │ + 420ms smoothstep glide     │
-        │               │ + Regression + 1€ Lock   │      └──────────────┬───────────────┘
-        │               └──────────────────────────┘                     │
-        ▼                                                                ▼
-[HAND THREAD]                                             [CLICK-THROUGH OVERLAYS]
-┌────────────────────┐   Open Hand / Pinch / 1F / 2F      ┌──────────────────────────────┐
-│ HandTrackerWorker  │───────────────────────────────────▶│ • <span class="hi">#D4FF00 VirtualCursorOverlay</span> │
-│ MediaPipe 1-hand   │                                    │ • GridOverlay (hidden def.)  │
-└────────────────────┘                                    │ • DiscoveryRingOverlay       │
-                                                          └──────────────┬───────────────┘
-[UIA COM THREAD]  ◀────── clip_rect = active cell ───────────────────────┘
+    <section class="band reveal">
+      <aside class="band-aside">
+        <span class="band-num">§ 01 — PIPELINE</span>
+        <h2>Data <em>flow.</em></h2>
+        <p>Every stage discards stale frames in favor of the newest sample to keep perceived latency flat.</p>
+      </aside>
+      <pre class="ascii-diagram">
+[CAMERA THREAD]          [TRACKING WORKER]                 [UI THREAD @ 60Hz]
+┌───────────────┐        ┌──────────────────────────┐      ┌──────────────────────────────┐
+│ CameraCapture │───────▶│ FaceLandmarker (478 pts) │      │ Eye68Controller._on_tick()   │
+│ MSMF @ 30 FPS │ latest │ + eyeLook* blendshapes   │      │                              │
+│ mailbox (len1)│        │ + HeadPose (solvePnP/4x4)│─────▶│ Calibration-Anchored         │
+└───────┬───────┘        │ + Sub-pixel Pupil Refine │ snap │ Grid Snap (4x4, 220ms dwell) │
+        │                │ + MobileOne-S0 ONNX      │      │ + 420ms smoothstep glide     │
+        │                │ + Regression + 1€ Lock   │      └──────────────┬───────────────┘
+        │                └──────────────────────────┘                     │
+        ▼                                                                 ▼
+[HAND THREAD]                                              [CLICK-THROUGH OVERLAYS]
+┌────────────────────┐   Open Hand / Pinch / 1F / 2F       ┌──────────────────────────────┐
+│ HandTrackerWorker  │────────────────────────────────────▶│ · <span class="hi">#D4FF00 Virtual Cursor</span>       │
+│ MediaPipe 1-hand   │                                     │ · GridOverlay (hidden def.)  │
+└────────────────────┘                                     │ · DiscoveryRingOverlay       │
+                                                           └──────────────┬───────────────┘
+[UIA COM THREAD]  ◀─────── clip_rect = active cell ───────────────────────┘
 ┌────────────────────────────────────────────────────────┐
 │ ElementDetector: FindAllBuildCache (strict cell center)│───▶ Numbered badges [1..N]
 └────────────────────────────────────────────────────────┘
-                                                          [ISOLATED OPT-IN]
-                   1-finger / 2-finger hold ─────────────▶ interaction/click_executor.py
-                                                           (ONLY module using SendInput)</pre>
-      </div>
+                                                           [ISOLATED OPT-IN]
+                    1-finger / 2-finger hold ─────────────▶ interaction/click_executor.py
+                                                            (ONLY module using SendInput)</pre>
     </section>
 
-    <section class="section reveal">
-      <h2>Repository Module Map</h2>
+    <section class="band reveal">
+      <aside class="band-aside">
+        <span class="band-num">§ 02 — MODULES</span>
+        <h2>Source <em>register.</em></h2>
+        <p>Core tracking, math, and state machines stay headless so <code>pytest</code> runs without hardware.</p>
+      </aside>
       <div class="table-wrap">
         <table>
           <thead>
-            <tr>
-              <th>Path</th>
-              <th>Responsibility</th>
-              <th>Thread / Notes</th>
-            </tr>
+            <tr><th>Path</th><th>Role</th><th>Context</th></tr>
           </thead>
           <tbody>
-            <tr><td><code>main.py</code></td><td>Per-Monitor V2 DPI awareness, CLI flags, <code>--self-test</code>, <code>Eye68Controller</code></td><td>UI thread orchestrator</td></tr>
-            <tr><td><code>camera/capture.py</code></td><td>Auto webcam detection, MSMF-preferred capture, reconnect loop</td><td>Dedicated capture thread (mailbox)</td></tr>
-            <tr><td><code>tracking/</code></td><td><code>face_tracker</code>, <code>head_pose</code>, <code>eye_tracker</code>, <code>gaze_estimator</code>, <code>hand_tracker</code>, <code>pipeline</code></td><td>Worker + parallel hand thread</td></tr>
-            <tr><td><code>calibration/</code></td><td><code>regression.py</code>, <code>calibrator.py</code> (anchors, heatmap, 4-pt drift fix), <code>accuracy_test.py</code></td><td>Pure JSON profiles (no <code>pickle</code>)</td></tr>
-            <tr><td><code>filters/one_euro.py</code></td><td>1D/2D One Euro Filter + Jump-and-Park <code>GazeStabilizer</code></td><td>Single-pass per frame</td></tr>
-            <tr><td><code>interaction/</code></td><td><code>element_detector.py</code> (batched UIA), <code>gesture_controller.py</code>, <code>click_executor.py</code></td><td>Background COM/UIA worker</td></tr>
-            <tr><td><code>overlay/</code></td><td><code>virtual_cursor.py</code>, <code>grid_overlay.py</code>, <code>discovery_overlay.py</code></td><td>Click-through Win32 overlays</td></tr>
-            <tr><td><code>ui/dashboard.py</code></td><td>Live webcam preview, telemetry, model table, settings &amp; visibility toggles</td><td>PySide6 main window</td></tr>
-            <tr><td><code>desktop/</code></td><td><code>single_instance</code>, <code>tray</code>, <code>hotkey</code>, <code>startup</code></td><td>Native Windows shell</td></tr>
-            <tr><td><code>config/</code></td><td><code>paths.py</code> (frozen/dev assets + <code>%LOCALAPPDATA%\EYE68</code>) &amp; <code>settings.py</code></td><td>Versioned JSON settings</td></tr>
+            <tr><td><code>main.py</code></td><td>Per-Monitor V2 DPI, CLI flags, <code>--self-test</code>, <code>Eye68Controller</code></td><td>UI thread</td></tr>
+            <tr><td><code>camera/capture.py</code></td><td>Auto webcam detection, MSMF preference, reconnect loop</td><td>Capture thread</td></tr>
+            <tr><td><code>tracking/</code></td><td><code>face_tracker</code>, <code>head_pose</code>, <code>eye_tracker</code>, <code>gaze_estimator</code>, <code>hand_tracker</code>, <code>pipeline</code></td><td>Worker + hand thread</td></tr>
+            <tr><td><code>calibration/</code></td><td><code>regression.py</code>, <code>calibrator.py</code> (anchors, heatmap, 4-pt drift), <code>accuracy_test.py</code></td><td>Plain JSON (no pickle)</td></tr>
+            <tr><td><code>filters/one_euro.py</code></td><td>1D/2D One Euro Filter + Jump-and-Park <code>GazeStabilizer</code></td><td>Single pass / frame</td></tr>
+            <tr><td><code>interaction/</code></td><td><code>element_detector.py</code>, <code>gesture_controller.py</code>, <code>click_executor.py</code></td><td>COM/UIA thread</td></tr>
+            <tr><td><code>overlay/</code></td><td><code>virtual_cursor.py</code>, <code>grid_overlay.py</code>, <code>discovery_overlay.py</code></td><td>Win32 layered windows</td></tr>
+            <tr><td><code>ui/dashboard.py</code></td><td>Preview, telemetry, model comparison, settings &amp; visibility switches</td><td>PySide6 window</td></tr>
+            <tr><td><code>desktop/</code></td><td><code>single_instance</code>, <code>tray</code>, <code>hotkey</code>, <code>startup</code></td><td>Windows shell</td></tr>
+            <tr><td><code>config/</code></td><td><code>paths.py</code> (frozen/dev + <code>%LOCALAPPDATA%\EYE68</code>) &amp; <code>settings.py</code></td><td>Versioned JSON</td></tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <section class="section reveal">
-      <h2>Regression Model Comparison &amp; Anchor Matching</h2>
-      <div class="cards-2">
-        <article class="px-card">
-          <h3>5 Models Evaluated via Target-Grouped CV</h3>
-          <ul class="px-list">
-            <li><code>polynomial_deg2</code> — Degree-2 OLS on core 2D gaze.</li>
-            <li><code>ridge_gaze_only</code> — Ridge on eye/neural/blendshape features (no head pose).</li>
-            <li><code>ridge_linear</code> — Ridge on gaze + blendshapes + head pose.</li>
-            <li><code>poly_ridge_pose</code> — Degree-2 gaze + pose + interactions → Ridge.</li>
-            <li><code>rbf_kernel_ridge</code> — RBF KernelRidge capturing nonlinear corner distortion.</li>
-          </ul>
-          <p style="font-size:12px;color:var(--muted);margin-top:12px;">
-            Cross-validation groups by target ID (Leave-One-Target-Out / GroupKFold) so adjacent frames never leak
-            between training and validation.
-          </p>
-        </article>
-        <article class="px-card highlight">
-          <h3>Measured 25-Point Profile Result</h3>
-          <p style="font-size:12.5px;color:#cdd6e5;margin-top:0;">
-            Real calibration profile (<code>604</code> samples, <code>rbf_kernel_ridge</code>, <code>cv_mean = 155.4 px</code>,
-            <code>41.55 px</code> held-out validation):
-          </p>
-          <div class="bar-row">
-            <div class="bar-meta"><span>Circle overlap only (held-out 4×4)</span><strong>68.2%</strong></div>
-            <div class="bar-track"><div class="bar-fill cyan" data-fill="68.2%"></div></div>
-          </div>
-          <div class="bar-row">
-            <div class="bar-meta"><span>Calibration-anchor matching (held-out 4×4)</span><strong style="color:var(--accent);">89.6%</strong></div>
-            <div class="bar-track"><div class="bar-fill" data-fill="89.6%"></div></div>
-          </div>
-          <div class="bar-row">
-            <div class="bar-meta"><span>Within 1 cell (leave-one-target-out)</span><strong style="color:var(--green);">100.0%</strong></div>
-            <div class="bar-track"><div class="bar-fill green" data-fill="100%"></div></div>
-          </div>
-          <p style="font-size:11px;color:var(--muted);margin:10px 0 0;">
-            Matching live design-space features directly against calibrated target centroids recovers inward-pulled
-            corners (+21.4 percentage points exact 4×4 hit rate).
-          </p>
-        </article>
+    <section class="band reveal">
+      <aside class="band-aside">
+        <span class="band-num">§ 03 — REGRESSION</span>
+        <h2>Model <em>selection.</em></h2>
+        <p>
+          Target-grouped cross-validation (Leave-One-Target-Out / GroupKFold) prevents adjacent video frames from
+          leaking between train and validation folds.
+        </p>
+      </aside>
+      <div>
+        <div class="bar-row">
+          <div class="bar-meta"><span>Circle overlap only (held-out 4×4)</span><strong>68.2%</strong></div>
+          <div class="bar-track"><div class="bar-fill" data-fill="68.2%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-meta"><span>Calibration-anchor matching (held-out 4×4)</span><strong style="color:var(--accent);">89.6%</strong></div>
+          <div class="bar-track"><div class="bar-fill hi" data-fill="89.6%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-meta"><span>Within 1 cell (leave-one-target-out)</span><strong>100.0%</strong></div>
+          <div class="bar-track"><div class="bar-fill" data-fill="100%"></div></div>
+        </div>
+        <p class="note-line">
+          Measured on a real 25-point profile (<code>604</code> samples, <code>rbf_kernel_ridge</code>,
+          <code>cv_mean = 155.4 px</code>, held-out val <code>41.55 px</code>). Direct design-space matching against
+          per-target centroids recovered inward-pulled corners (+21.4 percentage points exact hit rate).
+        </p>
+        <ol class="spec-list numbered" style="margin-top:26px;">
+          <li><div><code>polynomial_deg2</code> — Degree-2 OLS on core 2D gaze coordinates.</div></li>
+          <li><div><code>ridge_gaze_only</code> — Ridge on eye, neural, and blendshape features (pose-free).</div></li>
+          <li><div><code>ridge_linear</code> — Ridge combining gaze, blendshapes, and head pose.</div></li>
+          <li><div><code>poly_ridge_pose</code> — Degree-2 gaze + pose + interactions via Ridge.</div></li>
+          <li><div><code>rbf_kernel_ridge</code> — Nonlinear RBF kernel model tuned for screen corner distortion.</div></li>
+        </ol>
       </div>
     </section>
 
-    <section class="section reveal">
-      <h2>Honest Current Limitations</h2>
-      <div class="px-card warn">
-        <ul class="px-list warn" style="margin-top:0;font-size:13px;">
-          <li><strong>Webcam ceiling:</strong> Ordinary laptop webcams cap around <code>~30 FPS</code> (60 FPS requires an external camera).</li>
-          <li><strong>No IR illuminator:</strong> RGB vertical gaze ambiguity near corners persists with drooping eyelids — use 16/25-pt calibration, Quick Drift Fix, and Grid Snap.</li>
-          <li><strong>Head-pose envelope:</strong> Large head turns (<code>|yaw| &gt; 22°–38°</code>) or seating distance changes degrade accuracy; run the 4-pt Quick Drift Fix.</li>
-          <li><strong>Lighting &amp; eyewear:</strong> Backlighting, dim rooms, and lens glare reduce iris and hand confidence.</li>
-          <li><strong>One active monitor at a time:</strong> Monitor switching works; spanning one calibration across multiple monitors simultaneously is planned for Phase 3.</li>
-          <li><strong>UIA coverage varies:</strong> Custom canvases and GPU-rendered games expose limited UI Automation nodes.</li>
-          <li><strong>Post-Phase-2 rebuild pending:</strong> Packaged <code>EYE68-Setup-x64.exe</code> and the baseline benchmark JSON predate recent Phase-2/MobileOne commits; clean-VM testing without Python is still pending.</li>
-        </ul>
-      </div>
+    <section class="band reveal" style="border-bottom:none;">
+      <aside class="band-aside">
+        <span class="band-num">§ 04 — LIMITS</span>
+        <h2>Known <em>boundaries.</em></h2>
+      </aside>
+      <ol class="spec-list numbered">
+        <li><div><strong>30 FPS webcam ceiling</strong> — Built-in laptop webcams cap around <code>~30 FPS</code>; higher rates require a 60 FPS external camera.</div></li>
+        <li><div><strong>RGB vertical droop</strong> — Without IR corneal glints, upper eyelid droop still compresses vertical iris motion near bottom corners.</div></li>
+        <li><div><strong>Head-pose envelope</strong> — Large rotations (<code>|yaw| &gt; 22°–38°</code>) or seating distance shifts degrade accuracy; use the 4-point Quick Drift Fix.</div></li>
+        <li><div><strong>Lighting &amp; eyewear</strong> — Strong backlighting, dim rooms, or glasses glare lower iris and hand-landmark confidence.</div></li>
+        <li><div><strong>Single active monitor</strong> — Switching monitors works, but spanning one calibration across multiple displays simultaneously is planned for Phase 3.</div></li>
+        <li><div><strong>Custom GPU UIs</strong> — Games and custom-rendered canvases expose sparse Windows UI Automation trees.</div></li>
+        <li><div><strong>Release validation notes</strong> — The baseline FPS/latency table predates MobileOne-S0 &amp; Phase 2, and the unsigned installer has not yet been tested on a clean Windows VM without Python installed.</div></li>
+      </ol>
     </section>
   </main>
 
   <footer>
     <div class="footer-inner">
-      <span>EYE68 v0.1.0 // Architecture &amp; Math</span>
+      <span>EYE68 v0.1.0 — Plate 03: Architecture &amp; Math</span>
       <div class="footer-links">
-        <a href="https://github.com/PRN-6/EYE/releases" target="_blank" rel="noopener" data-latest-release>Releases</a>
         <a href="https://github.com/PRN-6/EYE/blob/main/docs/architecture/OVERVIEW.md" target="_blank" rel="noopener">OVERVIEW.md</a>
         <a href="https://github.com/PRN-6/EYE/blob/main/docs/architecture/DECISIONS.md" target="_blank" rel="noopener">ADRs</a>
-        <a href="guide.html">Guide</a>
+        <a href="guide.html">Field Guide</a>
         <a href="contributing.html">Contribute</a>
       </div>
     </div>

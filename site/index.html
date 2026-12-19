@@ -3,209 +3,197 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EYE68 — Eye-Controlled Virtual Cursor (Pixel Portal)</title>
-  <meta name="description" content="100% offline Windows eye-controlled virtual cursor with invisible 4×4 Grid Snap, hybrid MobileOne-S0 gaze tracking, batched UI Automation discovery, and hand-gesture clicking." />
+  <title>EYE68 — Eye-Controlled Virtual Cursor</title>
+  <meta name="description" content="Offline Windows eye-controlled virtual cursor using a standard webcam, calibration-matched invisible 4×4 Grid Snap, batched UI Automation numbering, and pose-based hand clicks." />
   <link rel="icon" type="image/png" href="assets/eye68.png" />
   <link rel="stylesheet" href="assets/style.css" />
 </head>
-<body>
+<body class="grid-marks">
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="index.html">
-        <img src="assets/eye68.png" alt="EYE68 Icon" />
-        <span>EYE<span class="accent">68</span></span>
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>EYE68</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a class="active" href="index.html">Home</a>
-        <a href="features.html">Features</a>
-        <a href="architecture.html">Architecture</a>
-        <a href="guide.html">Guide</a>
-        <a href="changelog.html">Changelog</a>
-        <a href="contributing.html">Contribute</a>
+        <a class="active" href="index.html"><span class="ix">01</span>Index</a>
+        <a href="features.html"><span class="ix">02</span>System</a>
+        <a href="architecture.html"><span class="ix">03</span>Architecture</a>
+        <a href="guide.html"><span class="ix">04</span>Field Guide</a>
+        <a href="changelog.html"><span class="ix">05</span>Log</a>
+        <a href="contributing.html"><span class="ix">06</span>Contribute</a>
       </nav>
-      <div class="nav-utils">
-        <a class="px-toggle on" href="https://github.com/PRN-6/EYE/releases" target="_blank" rel="noopener" data-latest-release data-release-label="nav">↓ Download</a>
-        <button class="px-toggle on" type="button" data-toggle-fx>ASCII FX: ON</button>
-        <button class="px-toggle on" type="button" data-toggle-crt>GLOW: ON</button>
+      <div class="nav-right">
+        <span id="nav-coord" class="nav-coord">0000 · 0000</span>
+        <button class="switch-btn on" type="button" data-toggle-fx>RETICLE: ON</button>
       </div>
     </div>
   </header>
 
-  <main class="container">
+  <main class="wrap">
     <section class="hero">
       <div>
-        <div class="badge-row">
-          <span class="px-badge lime">100% OFFLINE</span>
-          <span class="px-badge cyan">WINDOWS 10/11 x64</span>
-          <span class="px-badge green">59/59 TESTS PASS</span>
-          <span class="px-badge">v0.1.0</span>
-        </div>
-        <span class="eyebrow">EYE68 · v0.1.0 · OFFLINE ASSISTIVE CURSOR</span>
-        <h1>Look. Lock.<br /><span class="grad">Pinch. Click.</span><span class="blink">_</span></h1>
-        <p class="lead">
-          A refined, 100% offline Windows desktop app that turns any laptop webcam into a rock-steady
-          <strong>#D4FF00 virtual cursor</strong> — with calibration-matched <strong>invisible 4×4 Grid Snap</strong>,
-          batched UI Automation numbering, and calm pose-based hand clicks.
+        <p class="spec-kicker">
+          <span>RELEASE <strong>v0.1.0</strong></span>
+          <span>WINDOWS 10/11 x64</span>
+          <span>100% OFFLINE</span>
+          <span>TESTS <strong>59/59</strong></span>
         </p>
-        <div class="cta-row">
-          <a class="btn primary" href="https://github.com/PRN-6/EYE/releases" target="_blank" rel="noopener" data-latest-release data-release-label="hero">↓ Download v0.1.0</a>
-          <a class="btn" href="guide.html">Get started →</a>
-          <a class="btn secondary" href="contributing.html">Contribute</a>
-        </div>
-        <div class="code-block">
-          <pre>git clone https://github.com/PRN-6/EYE.git
-cd EYE
-setup.bat
-run-dev.bat</pre>
-        </div>
-      </div>
-
-      <div class="px-card highlight ascii-eye-panel" title="Click to blink — move your cursor to track!">
-        <div class="terminal-head">
-          <span class="terminal-dots"><i></i><i></i><i></i></span>
-          <span>gaze_daemon.exe :: LIVE ASCII EYE</span>
-          <span>60Hz</span>
-        </div>
-        <pre id="ascii-eye" class="ascii-eye-pre" aria-label="Interactive ASCII eye tracking cursor"></pre>
-        <p style="font-size:11px;color:var(--muted);margin:0 0 10px;">
-          [ Move your cursor around the page — click the eye to blink! ]
+        <h1>Eye control,<br />without the <em>tremor.</em></h1>
+        <p class="hero-copy">
+          EYE68 turns an ordinary laptop webcam into an independent <code>#D4FF00</code> virtual cursor.
+          It anchors gaze inside an invisible 4×4 grid, numbers every clickable control via Windows UI Automation,
+          and never touches your real mouse unless you explicitly hold a click gesture.
         </p>
-        <div class="telemetry-strip">
-          <span>XY: <b id="telem-xy">0,0</b></span>
-          <span>GRID: <b id="telem-cell">R2C3</b></span>
-          <span>STATE: <b id="telem-state">LOCKED</b></span>
-          <span>NET: <b>OFFLINE</b></span>
+        <div class="action-row">
+          <a class="btn-flat" href="https://github.com/PRN-6/EYE/releases/latest" target="_blank" rel="noopener">↓ Download Installer</a>
+          <a class="btn-flat ghost" href="https://github.com/PRN-6/EYE" target="_blank" rel="noopener">Source Repository</a>
+          <a class="u-link" href="guide.html">Read field guide →</a>
+        </div>
+        <div class="cmd-strip">
+          <pre><span class="p">$ </span>git clone https://github.com/PRN-6/EYE.git &amp;&amp; cd EYE &amp;&amp; setup.bat</pre>
+          <button class="copy-inline" type="button">Copy</button>
+        </div>
+      </div>
+
+      <figure class="aperture" title="Move cursor to track · click to blink">
+        <div class="aperture-top">
+          <span>FIG 01 — OPTICAL APERTURE</span>
+          <span class="live">● LIVE</span>
+        </div>
+        <pre id="ascii-eye" class="aperture-pre" aria-label="Interactive ASCII eye following pointer"></pre>
+        <div class="aperture-readout">
+          <div><span>YAW</span><strong id="eye-yaw">+0.0°</strong></div>
+          <div><span>PITCH</span><strong id="eye-pitch">+0.0°</strong></div>
+          <div><span>SHUTTER</span><strong id="eye-state">LOCK</strong></div>
+        </div>
+        <figcaption class="aperture-hint">Steer iris · Click plate to blink</figcaption>
+      </figure>
+    </section>
+
+    <section class="metrics-band reveal" aria-label="Measured metrics">
+      <div class="metric">
+        <div class="metric-num">30.02<span>fps</span></div>
+        <div class="metric-lbl">Processing @ 720p MSMF*</div>
+      </div>
+      <div class="metric">
+        <div class="metric-num">14.6<span>ms</span></div>
+        <div class="metric-lbl">Mean latency @ 720p*</div>
+      </div>
+      <div class="metric">
+        <div class="metric-num">89.6<span>%</span></div>
+        <div class="metric-lbl">4×4 held-out cell hit**</div>
+      </div>
+      <div class="metric">
+        <div class="metric-num">59<span>/59</span></div>
+        <div class="metric-lbl">Pytest &amp; safety audit</div>
+      </div>
+    </section>
+
+    <section class="band reveal" id="bench">
+      <aside class="band-aside">
+        <span class="band-num">§ 01 — INTERACTION</span>
+        <h2>Invisible by <em>default.</em></h2>
+        <p>
+          Move your pointer across the 4×4 optical bench. Like EYE68 on launch, both the grid and circle stay
+          hidden while the cursor respects the real <code>220 ms</code> dwell delay and glides on a
+          <code>420 ms</code> cubic smoothstep curve.
+        </p>
+        <p style="margin-top:14px;">
+          Click any cell—or trigger <strong>Pinch Step</strong>—to step through strictly one numbered item per pinch.
+        </p>
+      </aside>
+      <div>
+        <div class="bench-controls">
+          <button id="sim-toggle-grid" class="switch-btn" type="button">GRID: HIDDEN</button>
+          <button id="sim-toggle-circle" class="switch-btn" type="button">CIRCLE: HIDDEN</button>
+          <button id="sim-pinch-btn" class="switch-btn on" type="button">PINCH STEP +1</button>
+          <span class="bench-meta">CELL <b id="sim-active-cell">R2C2</b> · ITEM <b id="sim-selected-item">—</b></span>
+        </div>
+        <div class="bench-frame">
+          <div class="axis-x" aria-hidden="true"><span>C1</span><span>C2</span><span>C3</span><span>C4</span></div>
+          <div class="axis-y" aria-hidden="true"><span>R1</span><span>R2</span><span>R3</span><span>R4</span></div>
+          <div id="grid-sim" class="grid-sim" aria-label="Interactive 4x4 grid dwell simulator"></div>
+        </div>
+        <div class="dwell-track" aria-hidden="true"><div id="dwell-fill" class="dwell-fill"></div></div>
+        <div class="bench-foot">
+          <span>DWELL <strong>220 ms</strong> · MARGIN <strong>14%</strong> · GLIDE <strong>420 ms smoothstep</strong></span>
+          <span>* pre-Phase-2 baseline · ** real 25-pt profile split</span>
         </div>
       </div>
     </section>
 
-    <section class="stats-grid reveal">
-      <div class="stat-box">
-        <div class="stat-val">30.02<span> fps</span></div>
-        <div class="stat-lbl">Proc FPS @ 720p MSMF*</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-val">14.6<span> ms</span></div>
-        <div class="stat-lbl">Mean Latency @ 720p*</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-val">89.6<span>%</span></div>
-        <div class="stat-lbl">4×4 Held-Out Cell Hit**</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-val">59<span>/59</span></div>
-        <div class="stat-lbl">Pytest + Safety Audit</div>
-      </div>
-    </section>
-
-    <section class="section reveal">
-      <span class="eyebrow">Interactive Preview</span>
-      <h2>Invisible 4×4 Grid Snap Simulator</h2>
-      <p class="section-sub">
-        Roam your cursor inside the box below. Just like EYE68's <strong>default setup</strong>, the grid and outer
-        circle stay <strong>hidden</strong> while the virtual cursor glides smoothly between invisible cell centers and
-        numbers <strong>only</strong> the items inside the active cell. Click inside (or press <strong>PINCH STEP</strong>)
-        to step through items one at a time.
-      </p>
-      <div class="sim-wrap">
-        <div class="px-card" style="padding:12px;">
-          <div id="grid-sim" class="grid-sim" aria-label="Interactive 4x4 grid simulator"></div>
-          <div class="sim-controls">
-            <button id="sim-toggle-grid" class="px-toggle" type="button">GRID: HIDDEN</button>
-            <button id="sim-toggle-circle" class="px-toggle" type="button">CIRCLE: HIDDEN</button>
-            <button id="sim-pinch-btn" class="px-toggle on" type="button">PINCH STEP (+1)</button>
-          </div>
-        </div>
-        <div class="px-card">
-          <div class="terminal-head">
-            <span class="terminal-dots"><i></i><i></i><i></i></span>
-            <span>grid_telemetry</span>
-          </div>
-          <ul class="px-list" style="margin-top:0;font-size:12.5px;">
-            <li>Active cell: <strong id="sim-active-cell" style="color:var(--accent);">R2C2</strong></li>
-            <li>Overlay mode: <strong id="sim-mode-status" style="color:var(--cyan);">INVISIBLE DEFAULT</strong></li>
-            <li>Selected item: <strong id="sim-selected-item" style="color:var(--green);">—</strong></li>
-            <li>Switch dwell: <code>220 ms</code></li>
-            <li>Overlap margin: <code>14%</code></li>
-            <li>Glide curve: <code>420 ms</code> smoothstep</li>
-          </ul>
-          <p style="font-size:11px;color:var(--muted);margin:14px 0 0;">
-            * Baseline benchmark (pre-Phase-2/MobileOne) on Ryzen 5 8645HS / HP Wide Vision HD Camera.<br />
-            ** Real 25-pt profile temporal held-out split (up from 68.2% circle-overlap alone).
-          </p>
-        </div>
+    <section class="band reveal">
+      <aside class="band-aside">
+        <span class="band-num">§ 02 — MONOGRAPH</span>
+        <h2>Six working <em>plates.</em></h2>
+        <p>Every subsystem documented directly from repository code, logs, and measured runs—zero speculative claims.</p>
+      </aside>
+      <div class="ledger">
+        <a class="ledger-row" href="features.html">
+          <span class="ledger-ix">02</span>
+          <span class="ledger-title">System &amp; Gestures</span>
+          <span class="ledger-desc">MobileOne-S0 hybrid gaze, Jump-and-Park lock, batched UIA discovery, 5 pose-based hand actions.</span>
+          <span class="ledger-arrow">→</span>
+        </a>
+        <a class="ledger-row" href="architecture.html">
+          <span class="ledger-ix">03</span>
+          <span class="ledger-title">Architecture &amp; Math</span>
+          <span class="ledger-desc">Decoupled thread diagram, module register, 5-model CV comparison, anchor matching, known boundaries.</span>
+          <span class="ledger-arrow">→</span>
+        </a>
+        <a class="ledger-row" href="guide.html">
+          <span class="ledger-ix">04</span>
+          <span class="ledger-title">Field Guide &amp; Benchmarks</span>
+          <span class="ledger-desc">Setup scripts, calibration posture protocol, 640×480 / 720p MSMF measurements, installer builds.</span>
+          <span class="ledger-arrow">→</span>
+        </a>
+        <a class="ledger-row" href="changelog.html">
+          <span class="ledger-ix">05</span>
+          <span class="ledger-title">Release Log</span>
+          <span class="ledger-desc">Module-level changes from Phase 1 desktop shell through v0.1.0 invisible Grid Snap.</span>
+          <span class="ledger-arrow">→</span>
+        </a>
+        <a class="ledger-row" href="contributing.html">
+          <span class="ledger-ix">06</span>
+          <span class="ledger-title">Contributing Manual</span>
+          <span class="ledger-desc">Local workflow, OS safety audit invariant, documentation rules, and open engineering tasks.</span>
+          <span class="ledger-arrow">→</span>
+        </a>
       </div>
     </section>
 
-    <section class="section reveal">
-      <span class="eyebrow">Documentation</span>
-      <h2>Explore every subsystem</h2>
-      <div class="cards-3">
-        <article class="px-card">
-          <h3>Features &amp; Gestures</h3>
-          <p style="color:var(--muted);font-size:13.5px;">
-            Hybrid MobileOne-S0 + iris gaze tracking, Jump-and-Park stabilization, invisible 4×4 Grid Snap,
-            batched UIA numbering, and hold-debounced hand gestures.
-          </p>
-          <a class="card-link" href="features.html">Explore features →</a>
-        </article>
-        <article class="px-card">
-          <h3>Architecture &amp; Math</h3>
-          <p style="color:var(--muted);font-size:13.5px;">
-            ASCII data-flow pipeline, thread isolation, regression model comparison, calibration anchor matching,
-            ADRs 001–019, and honest hardware limits.
-          </p>
-          <a class="card-link" href="architecture.html">Read architecture →</a>
-        </article>
-        <article class="px-card">
-          <h3>Setup &amp; Benchmarks</h3>
-          <p style="color:var(--muted);font-size:13.5px;">
-            Windows setup scripts, CLI flags, calibration tips, baseline FPS/latency bars, Nuitka/PyInstaller
-            + Inno Setup packaging, and roadmap.
-          </p>
-          <a class="card-link" href="guide.html">Open guide →</a>
-        </article>
-        <article class="px-card">
-          <h3>Updates &amp; Changelog</h3>
-          <p style="color:var(--muted);font-size:13.5px;">
-            Commit-by-commit timeline covering invisible Grid Snap, strict cell ownership, calibration
-            anchors, 1-/2-finger clicks, and Phase 1 milestones.
-          </p>
-          <a class="card-link" href="changelog.html">View changelog →</a>
-        </article>
-        <article class="px-card highlight">
-          <h3>Contribute</h3>
-          <p style="color:var(--muted);font-size:13.5px;">
-            Fork, test with <code>pytest</code>, obey OS input safety isolation, document updates in
-            <code>CHANGELOG.md</code> &amp; <code>docs/UPDATES.md</code>, and ship PRs.
-          </p>
-          <a class="card-link" href="contributing.html">Start contributing →</a>
-        </article>
-        <article class="px-card safe">
-          <h3>Safety Isolation</h3>
-          <p style="color:var(--muted);font-size:13.5px;">
-            Tracking, overlays, calibration, and desktop modules never touch the OS mouse. Only
-            <code>interaction/click_executor.py</code> dispatches opt-in <code>SendInput</code> clicks.
-          </p>
-          <a class="card-link" href="https://github.com/PRN-6/EYE/blob/main/tests/test_overlay_and_safety.py" target="_blank" rel="noopener">View audit test →</a>
-        </article>
+    <section class="band reveal" style="border-bottom:none;">
+      <aside class="band-aside">
+        <span class="band-num">§ 03 — INVARIANT</span>
+        <h2>Cursor <em>sovereignty.</em></h2>
+      </aside>
+      <div>
+        <p style="font-size:clamp(20px,2.4vw,26px);line-height:1.38;letter-spacing:-0.025em;margin:0 0 18px;color:var(--ink);">
+          Gaze tracking, overlays, calibration, and desktop shell modules never call
+          <code>SetCursorPos</code>, <code>mouse_event</code>, <code>SendInput</code>,
+          <code>ShowCursor(False)</code>, <code>QCursor.setPos</code>, <code>pyautogui</code>, or <code>pynput</code>.
+        </p>
+        <p style="margin:0 0 22px;color:var(--ink-soft);max-width:58ch;">
+          Only <code>interaction/click_executor.py</code> may dispatch opt-in left clicks—and strictly on an explicit,
+          hold-debounced 1-finger or 2-finger gesture. Automated on every CI run by <code>tests/test_overlay_and_safety.py</code>.
+        </p>
+        <a class="u-link" href="https://github.com/PRN-6/EYE/blob/main/tests/test_overlay_and_safety.py" target="_blank" rel="noopener">Inspect safety audit test →</a>
       </div>
     </section>
   </main>
 
   <footer>
     <div class="footer-inner">
-      <span>EYE68 v0.1.0 // Offline Windows Eye-Controlled Virtual Cursor // Built by <a href="https://github.com/PRN-6" target="_blank" rel="noopener">PRN-6</a> &amp; Contributors</span>
+      <span>EYE68 v0.1.0 — Offline Windows assistive cursor · PRN-6 &amp; Contributors</span>
       <div class="footer-links">
-        <a href="https://github.com/PRN-6/EYE/releases" target="_blank" rel="noopener" data-latest-release>Releases</a>
         <a href="https://github.com/PRN-6/EYE" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/PRN-6/EYE/issues" target="_blank" rel="noopener">Issues</a>
+        <a href="https://github.com/PRN-6/EYE/releases" target="_blank" rel="noopener">Releases</a>
         <a href="https://github.com/PRN-6/EYE/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
         <a href="https://github.com/PRN-6/EYE/blob/main/THIRD_PARTY_NOTICES.txt" target="_blank" rel="noopener">Notices</a>
       </div>
     </div>
   </footer>
-
   <script src="assets/site.js"></script>
 </body>
 </html>

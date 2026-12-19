@@ -3,140 +3,150 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Updates &amp; Changelog — EYE68</title>
-  <meta name="description" content="Chronological pixel timeline of EYE68 commits, upgrades, bug fixes, and test milestones." />
+  <title>Release Log — EYE68</title>
+  <meta name="description" content="Commit-by-commit release log for EYE68." />
   <link rel="icon" type="image/png" href="assets/eye68.png" />
   <link rel="stylesheet" href="assets/style.css" />
 </head>
-<body>
+<body class="grid-marks">
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="index.html">
-        <img src="assets/eye68.png" alt="EYE68 Icon" />
-        <span>EYE<span class="accent">68</span></span>
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>EYE68</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a href="index.html">Home</a>
-        <a href="features.html">Features</a>
-        <a href="architecture.html">Architecture</a>
-        <a href="guide.html">Guide</a>
-        <a class="active" href="changelog.html">Changelog</a>
-        <a href="contributing.html">Contribute</a>
+        <a href="index.html"><span class="ix">01</span>Index</a>
+        <a href="features.html"><span class="ix">02</span>System</a>
+        <a href="architecture.html"><span class="ix">03</span>Architecture</a>
+        <a href="guide.html"><span class="ix">04</span>Field Guide</a>
+        <a class="active" href="changelog.html"><span class="ix">05</span>Log</a>
+        <a href="contributing.html"><span class="ix">06</span>Contribute</a>
       </nav>
-      <div class="nav-utils">
-        <a class="px-toggle on" href="https://github.com/PRN-6/EYE/releases" target="_blank" rel="noopener" data-latest-release data-release-label="nav">↓ Download</a>
-        <button class="px-toggle on" type="button" data-toggle-fx>ASCII FX: ON</button>
-        <button class="px-toggle on" type="button" data-toggle-crt>GLOW: ON</button>
+      <div class="nav-right">
+        <span id="nav-coord" class="nav-coord">0000 · 0000</span>
+        <button class="switch-btn on" type="button" data-toggle-fx>RETICLE: ON</button>
       </div>
     </div>
   </header>
 
-  <main class="container">
-    <div class="page-hero">
-      <span class="px-badge amber">TIMELINE // UPDATES LOG</span>
-      <h1 style="margin-top:12px;">UPDATES &amp; CHANGELOG</h1>
+  <main class="wrap">
+    <section class="page-header">
+      <p class="spec-kicker"><span>PLATE 05</span><span>CHRONOLOGICAL RECORD</span><span>MIRRORS docs/UPDATES.md</span></p>
+      <h1>Release <em>log.</em></h1>
       <p>
-        Module-level highlights mirroring <a href="https://github.com/PRN-6/EYE/blob/main/docs/UPDATES.md" target="_blank" rel="noopener">docs/UPDATES.md</a>
-        and <a href="https://github.com/PRN-6/EYE/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG.md</a>.
+        Every structural change tracked by commit and module—keeping contributors aligned without digging through raw diffs.
       </p>
-    </div>
-
-    <section class="timeline reveal">
-      <article class="px-card tl-item highlight">
-        <div class="tl-head">
-          <span class="px-badge lime">UNRELEASED</span>
-          <h3 style="margin:0;">Invisible-by-Default 4×4 Grid Snap &amp; Free-Mode Dead-Zone</h3>
-        </div>
-        <ul class="px-list" style="font-size:13px;">
-          <li>Flipped defaults to clutter-free <strong>invisible grid mode</strong>: <code>GridSettings.enabled=True</code>, <code>show_grid_overlay=False</code>, <code>InteractionSettings.show_circle=False</code>.</li>
-          <li>Added independent <strong>Grid: Visible / Hidden</strong> Controls button, Settings checkbox, and tray action (<code>Show Grid Overlay</code>).</li>
-          <li>Renamed button to <strong>Grid Snap</strong> to clearly distinguish targeting from visual lines.</li>
-          <li>Added <code>24 px</code> dead-zone + <code>140 ms</code> smoothstep glide when Grid Snap is OFF.</li>
-          <li>Added <code>test_grid_visibility_toggle_hides_overlay_without_disabling_cells()</code> → <strong>59 passed</strong>.</li>
-        </ul>
-      </article>
-
-      <article class="px-card tl-item">
-        <div class="tl-head">
-          <span class="px-badge cyan">d35edbb</span>
-          <h3 style="margin:0;">Hold-Debounced 1-/2-Finger Clicks, Circle Toggle &amp; 80-Item Cell Cap</h3>
-          <span style="font-size:11px;color:var(--muted);">2026-12-19</span>
-        </div>
-        <ul class="px-list" style="font-size:13px;">
-          <li>Replaced tap-timer clicking with latched <strong>1 finger = single-click once</strong> and <strong>2 fingers = double-click once</strong> (<code>hold=5</code>, <code>release=3</code> frames).</li>
-          <li>Added <strong>Circle: Visible / Hidden</strong> toggle across dashboard, Settings, tray, <code>DiscoveryRingOverlay</code>, and <code>GridOverlay</code>.</li>
-          <li>Added <code>GridSettings.max_elements_per_cell = 80</code> so dense cells (e.g. Explorer trees with 35 items) never truncate at 12.</li>
-          <li>Softened active grid cell tint alpha (<code>42/26 → 24/14</code>) for sharper readability underneath.</li>
-        </ul>
-      </article>
-
-      <article class="px-card tl-item">
-        <div class="tl-head">
-          <span class="px-badge">60dd140</span>
-          <h3 style="margin:0;">Strict Grid-Cell Ownership &amp; Snug Pill Placement</h3>
-          <span style="font-size:11px;color:var(--muted);">2026-12-19</span>
-        </div>
-        <ul class="px-list" style="font-size:13px;">
-          <li>Changed Grid Mode UIA filter to strict center-in-cell ownership so neighboring cell items never bleed or duplicate.</li>
-          <li>Added <code>clip_rect_phys</code> to <code>DiscoveryRingOverlay</code> so status/selection pills sit snugly beneath the active cell.</li>
-          <li>Triggered automatic per-cell element scanning as soon as Grid Mode settles on a new cell.</li>
-        </ul>
-      </article>
-
-      <article class="px-card tl-item">
-        <div class="tl-head">
-          <span class="px-badge">e5b99b3</span>
-          <h3 style="margin:0;">Calibration-Anchored Grid Selection &amp; Smoothstep Glide</h3>
-          <span style="font-size:11px;color:var(--muted);">2026-12-19</span>
-        </div>
-        <ul class="px-list" style="font-size:13px;">
-          <li>Saved per-target <code>calibration_anchors</code> in <code>CalibrationProfile</code> (plus backward-compatible inference from <code>model.x_fit</code> for existing RBF profiles).</li>
-          <li>Added <code>select_grid_cell_calibrated()</code> blending Gaussian feature similarity with <code>cv_mean_px</code>-scaled circle overlap — boosting temporal held-out 4×4 hits from <strong>68.2% → 89.6%</strong>.</li>
-          <li>Added <code>switch_margin = 0.14</code>, <code>cell_switch_dwell_ms = 220</code>, and calm <code>420 ms</code> smoothstep ease-in-out cursor gliding.</li>
-          <li>Fixed double-filtering in <code>GazeStabilizer.update()</code> during open-hand steering (strictly one One Euro pass per frame).</li>
-        </ul>
-      </article>
-
-      <article class="px-card tl-item">
-        <div class="tl-head">
-          <span class="px-badge">a3e87e1</span>
-          <h3 style="margin:0;">Grid Mode Overlay, Batched UIA &amp; Open-Hand Gating</h3>
-          <span style="font-size:11px;color:var(--muted);">2026-12-19</span>
-        </div>
-        <ul class="px-list" style="font-size:13px;">
-          <li>Added <code>overlay/grid_overlay.py</code>, <code>GridSettings</code>, tray toggle, and <code>tests/test_grid_mode.py</code>.</li>
-          <li>Upgraded <code>ElementDetector</code> to batched cross-process <code>FindAllBuildCache</code> with wrapper pruning and non-overlapping numbered badges.</li>
-          <li>Added open-hand steering gate (fist locks), strictly 1-step-per-pinch cycling, and <code>550 ms</code> post-pinch click guard.</li>
-        </ul>
-      </article>
-
-      <article class="px-card tl-item">
-        <div class="tl-head">
-          <span class="px-badge green">ac6a68b</span>
-          <h3 style="margin:0;">Hybrid MobileOne-S0 Neural Gaze &amp; Phase 1 Desktop Packaging</h3>
-          <span style="font-size:11px;color:var(--muted);">2026-12-19</span>
-        </div>
-        <ul class="px-list" style="font-size:13px;">
-          <li>Integrated <strong>MobileOne-S0 Gaze360 ONNX</strong> (<code>mobileone_hybrid_v1</code>), <code>eyeLook*</code> blendshapes, Timm &amp; Barth sub-pixel pupil refinement, <code>rbf_kernel_ridge</code>, 4-pt Quick Drift Fix, and error heatmap dialog.</li>
-          <li>Shipped standalone PyInstaller + Inno Setup installer baseline (<code>EYE68-Setup-x64.exe</code>) and native Windows tray/hotkey shell.</li>
-        </ul>
-      </article>
     </section>
 
-    <div class="cta-row" style="margin-top:24px;">
-      <a class="btn primary" href="https://github.com/PRN-6/EYE/blob/main/docs/UPDATES.md" target="_blank" rel="noopener">FULL UPDATES.md ▸</a>
-      <a class="btn secondary" href="https://github.com/PRN-6/EYE/commits/main" target="_blank" rel="noopener">GIT COMMITS ▸</a>
-    </div>
+    <section style="padding:40px 0 24px;" class="reveal">
+      <article class="log-entry">
+        <div class="log-meta">
+          <span class="log-tag">v0.1.0</span>
+          <div>2026-12-19<br />Pre-release</div>
+        </div>
+        <div class="log-body">
+          <h3>Invisible-by-Default Grid Snap &amp; Packaging Release</h3>
+          <ul>
+            <li>Set defaults to <code>GridSettings.enabled=True</code>, <code>show_grid_overlay=False</code>, <code>InteractionSettings.show_circle=False</code>.</li>
+            <li>Added independent <strong>Grid: Visible / Hidden</strong> toggle in Controls, Settings, and system tray; renamed snap button to <code>4×4 Grid Snap</code>.</li>
+            <li>Added <code>24 px</code> dead-zone and <code>140 ms</code> smoothstep glide for non-grid mode.</li>
+            <li>Fixed <code>eye68.spec</code> hidden imports (<code>sklearn.kernel_ridge</code>, <code>sklearn.metrics.pairwise</code>), CRLF line endings on <code>.bat</code> scripts, and built fresh <code>EYE68-Setup-x64.exe</code> (148.78 MB, no-Python self-test passed).</li>
+            <li>Added CI offscreen Qt guard &amp; <code>CreateKeyEx</code> auto-start fix → <strong>59/59 tests</strong>.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="log-entry">
+        <div class="log-meta">
+          <span class="log-tag muted-tag">d35edbb</span>
+          <div>2026-12-19</div>
+        </div>
+        <div class="log-body">
+          <h3>Hold-Debounced 1-/2-Finger Clicks &amp; Circle Toggle</h3>
+          <ul>
+            <li>Replaced tap-timer clicking with latched <strong>1 finger = single-click once</strong> and <strong>2 fingers = double-click once</strong> (<code>hold=5</code>, <code>release=3</code> frames).</li>
+            <li>Added <strong>Circle: Visible / Hidden</strong> toggle across overlays, dashboard, Settings, and tray.</li>
+            <li>Added <code>GridSettings.max_elements_per_cell=80</code> so dense cells never truncate at the old 12-item cap.</li>
+            <li>Lowered active-cell fill alpha (<code>42/26 → 24/14</code>) for underlying text legibility.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="log-entry">
+        <div class="log-meta">
+          <span class="log-tag muted-tag">60dd140</span>
+          <div>2026-12-19</div>
+        </div>
+        <div class="log-body">
+          <h3>Strict Grid-Cell Ownership &amp; Pill Anchoring</h3>
+          <ul>
+            <li>Switched Grid Mode UIA filter to center-in-cell ownership so neighboring controls never bleed or duplicate.</li>
+            <li>Anchored status pills snugly below the active cell via <code>clip_rect_phys</code>.</li>
+            <li>Triggered automatic per-cell scanning as soon as Grid Mode settles into a new cell.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="log-entry">
+        <div class="log-meta">
+          <span class="log-tag muted-tag">e5b99b3</span>
+          <div>2026-12-19</div>
+        </div>
+        <div class="log-body">
+          <h3>Calibration-Anchored Grid Matching &amp; Smoothstep Glide</h3>
+          <ul>
+            <li>Saved per-target <code>calibration_anchors</code> in profile JSON (with backward-compatible inference from <code>model.x_fit</code> on existing RBF profiles).</li>
+            <li>Blended Gaussian anchor matching with <code>cv_mean_px</code>-scaled circle overlap — held-out 4×4 hits jumped from <strong>68.2% → 89.6%</strong>.</li>
+            <li>Added <code>14%</code> switch margin, <code>220 ms</code> cell dwell, and <code>420 ms</code> smoothstep cursor glide.</li>
+            <li>Fixed double-filtering inside <code>GazeStabilizer.update()</code> during open-hand steering.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="log-entry">
+        <div class="log-meta">
+          <span class="log-tag muted-tag">a3e87e1</span>
+          <div>2026-12-19</div>
+        </div>
+        <div class="log-body">
+          <h3>Grid Overlay, Batched UIA &amp; Open-Hand Gate</h3>
+          <ul>
+            <li>Introduced <code>overlay/grid_overlay.py</code>, <code>GridSettings</code>, tray toggle, and <code>tests/test_grid_mode.py</code>.</li>
+            <li>Upgraded <code>ElementDetector</code> to batched cross-process <code>FindAllBuildCache</code> with wrapper pruning and non-overlapping numbered badges.</li>
+            <li>Added open-hand steering gate (fist locks), 1-step-per-pinch cycling, and <code>550 ms</code> post-pinch click guard.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="log-entry">
+        <div class="log-meta">
+          <span class="log-tag muted-tag">ac6a68b</span>
+          <div>2026-12-19</div>
+        </div>
+        <div class="log-body">
+          <h3>MobileOne-S0 Hybrid Gaze &amp; Phase 1 Desktop Shell</h3>
+          <ul>
+            <li>Added <strong>MobileOne-S0 Gaze360 ONNX</strong> (<code>mobileone_hybrid_v1</code>), <code>eyeLook*</code> blendshapes, Timm &amp; Barth sub-pixel pupil refinement, <code>rbf_kernel_ridge</code>, 4-pt Quick Drift Fix, and error heatmap dialog.</li>
+            <li>Completed PyInstaller + Inno Setup installer baseline, system tray, hotkey, and single-instance shell.</li>
+          </ul>
+        </div>
+      </article>
+
+      <div class="action-row" style="margin-top:32px;">
+        <a class="btn-flat" href="https://github.com/PRN-6/EYE/blob/main/docs/UPDATES.md" target="_blank" rel="noopener">Full UPDATES.md</a>
+        <a class="u-link" href="https://github.com/PRN-6/EYE/commits/main" target="_blank" rel="noopener">Browse Git history →</a>
+      </div>
+    </section>
   </main>
 
   <footer>
     <div class="footer-inner">
-      <span>EYE68 v0.1.0 // Updates &amp; Changelog</span>
+      <span>EYE68 v0.1.0 — Plate 05: Release Log</span>
       <div class="footer-links">
-        <a href="https://github.com/PRN-6/EYE/releases" target="_blank" rel="noopener" data-latest-release>Releases</a>
-        <a href="index.html">Home</a>
-        <a href="features.html">Features</a>
-        <a href="guide.html">Guide</a>
+        <a href="index.html">Index</a>
+        <a href="features.html">System</a>
+        <a href="guide.html">Field Guide</a>
         <a href="contributing.html">Contribute</a>
       </div>
     </div>

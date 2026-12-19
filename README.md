@@ -3,7 +3,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6)
 ![Python](https://img.shields.io/badge/python-3.10--3.12-3776AB)
 ![Offline](https://img.shields.io/badge/offline-100%25-success)
-![Version](https://img.shields.io/badge/version-0.1.0-D4FF00?labelColor=171A21)
+![Version](https://img.shields.io/badge/version-v0.1.0--prerelease-D4FF00?labelColor=171A21)
 ![Tests](https://img.shields.io/badge/pytest-59%20passed-brightgreen)
 
 **EYE68** is a 100% offline Windows desktop application that tracks eye gaze using an ordinary laptop webcam and renders an **independent `#D4FF00` virtual cursor**, paired with **Jump-and-Park stabilization**, an optional **`4×4` Grid Mode**, a **batched UI Automation discovery ring**, and **opt-in hand-gesture clicking**.
@@ -56,10 +56,10 @@ build.bat pyinstaller   :: Force PyInstaller (packaging\eye68.spec)
 
 With **Inno Setup 6** installed, `build.bat` outputs `dist\EYE68-Setup-x64.exe` (non-admin per-user installer).
 
-**Packaging findings (2026-12-19, pre-Phase-2/MobileOne baseline):**
-- **Nuitka 4.4.4 + MSVC 14.5** compiled 1,608 C files (~26m42s). `--self-test` exposed two `mediapipe 1.2.3` issues (eager `matplotlib.pyplot` import and `ctypes`-loaded `libmediapipe.dll`), both now fixed via `_ensure_mediapipe_drawing_stub()` and explicit DLL bundling in `build.bat`.
-- **PyInstaller 6.22.3 fallback** built `dist\EYE68\EYE68.exe` (~520.6 MB unpacked, ~2m16s) and passed all `--self-test` checks (`all_required_passed: true`) with Python removed from `PATH`, producing `dist\EYE68-Setup-x64.exe` (`~138.6 MiB`).
-- See [docs/guides/PACKAGING_AND_RELEASE.md](docs/guides/PACKAGING_AND_RELEASE.md) for details and post-`a3e87e1` rebuild checklist.
+**Packaging findings (`v0.1.0` pre-release, 2026-12-19):**
+- **PyInstaller 6.22.3 (default tag builder)** built `dist\EYE68\EYE68.exe` bundling all 3 offline models (`face_landmarker.task`, `hand_landmarker.task`, `mobileone_s0_gaze.onnx`) and passed all `--self-test` checks (`all_required_passed: true`) both normally and with Python stripped from `PATH`/`PYTHONPATH`/`PYTHONHOME`, producing `dist\EYE68-Setup-x64.exe` (`156,009,026` bytes / **`148.78 MB`**, SHA-256 `7D5862E7EBF1161DD695BA58BC4931136D79B8233270D2BF6A7524BB92649105`).
+- **Nuitka 4.4.4 + MSVC 14.5** (prior baseline, 1,608 C files, ~26m42s) exposed two `mediapipe 1.2.3` issues (eager `matplotlib.pyplot` import and `ctypes`-loaded `libmediapipe.dll`), both fixed via `_ensure_mediapipe_drawing_stub()` and explicit DLL bundling in `build.bat`.
+- See [docs/guides/PACKAGING_AND_RELEASE.md](docs/guides/PACKAGING_AND_RELEASE.md) for full details (unsigned installer; clean-VM test pending).
 
 ### 4. Calibrate & Test
 

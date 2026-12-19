@@ -7,7 +7,22 @@ A chronological, module-level tracker so contributors can quickly see **what was
 
 ---
 
-## Working Tree (Unreleased — Default Invisible Grid Snap, Hidden Circle & Free-Mode Dead-Zone)
+## Release `v0.1.0` — Pre-release (2026-12-19, tag `v0.1.0` @ `489d336`)
+
+### Release Prep, Packaging Fixes & GitHub Pages (`fcc65b4`–`489d336`)
+
+| Commit / Path | What Changed | Notes |
+| --- | --- | --- |
+| `489d336` — `packaging/eye68.spec` | Added `sklearn.kernel_ridge` and `sklearn.metrics.pairwise` hidden imports | Ensures `rbf_kernel_ridge` works in standalone PyInstaller builds. |
+| `489d336` — `build.bat`, `setup.bat`, `run-dev.bat`, `.gitattributes` | Converted batch files to CRLF, added `*.bat text eol=crlf`, fixed unescaped `(ISCC.exe)` inside `else (...)` | Prevents `cmd.exe` label-lookup and syntax errors. |
+| `489d336` — `.github/workflows/windows-release.yml` | Added `permissions: contents: write`, defaulted tag builds to `pyinstaller`, added `softprops/action-gh-release@v2` (`prerelease: true`) | Auto-publishes `EYE68-Setup-x64.exe` and `selftest.json` on `v*` tag push. |
+| `489d336` — `CHANGELOG.md`, `site/` | Tagged `v0.1.0` pre-release changelog & added download links to the GitHub Pages site | Links directly to `releases/latest`. |
+| `79e33c1` — `desktop/startup.py`, `tests/test_grid_mode.py` | Used `winreg.CreateKeyEx` for HKCU Run key; guarded Win32 `GWL_EXSTYLE` test behind `app.platformName() == "windows"` | Fixes Windows CI offscreen test failures. |
+| `fcc65b4`, `c2ac1f6`, `79e33c1` — `site/`, `.github/workflows/pages.yml` | Added multi-page GitHub Pages documentation site & deploy workflow (`enablement: true`) | Deploys `site/` to GitHub Pages on push to `main`. |
+
+---
+
+## Commit `dd98033` — Default invisible Grid Snap, hidden circle & free-mode dead-zone (2026-12-19)
 
 ### Added
 
@@ -167,13 +182,13 @@ A chronological, module-level tracker so contributors can quickly see **what was
 
 ---
 
-## Latest Verification Snapshot (2026-12-19)
+## Latest Verification Snapshot (`v0.1.0`, 2026-12-19)
 
-- **Unit tests:** `.\.venv\Scripts\python.exe -m pytest -v` → **`59 passed in 9.78s`** across 8 test modules (`test_grid_mode.py`: `14` tests, incl. invisible Grid Snap default, overlay visibility toggle, strict cell ownership, calibration-anchored matching, smoothstep glide, and Win32 styles).
-- **Compiled build self-test (`dist/selftest.json`, pre-Phase-2 PyInstaller bundle):** `all_required_passed: true` (`EYE68-Setup-x64.exe` `145,368,449` bytes). *(Rebuild after committing current working-tree edits so all 3 models, `uiautomation`, Grid Snap, and gesture updates are verified in the bundle.)*
+- **Unit tests:** `.\.venv\Scripts\python.exe -m pytest -v` → **`59 passed`** across 8 test modules (`test_grid_mode.py`: `14` tests, incl. invisible Grid Snap default, overlay visibility toggle, strict cell ownership, calibration-anchored matching, smoothstep glide, and Win32 styles).
+- **Compiled `v0.1.0` build & self-test (`dist/selftest.json`, `dist/selftest_clean.json`):** PyInstaller 6.22.3 + Inno Setup 6.7.3 produced **`dist\EYE68-Setup-x64.exe`** (`156,009,026` bytes / **`148.78 MB`**, SHA-256 `7D5862E7EBF1161DD695BA58BC4931136D79B8233270D2BF6A7524BB92649105`) bundling all 3 offline models (`face_landmarker.task`, `hand_landmarker.task`, `mobileone_s0_gaze.onnx`). Both self-tests returned `all_required_passed: true` (including with Python stripped from `PATH`/`PYTHONPATH`/`PYTHONHOME`). *(Clean Windows VM test without Python installed and code signing remain pending.)*
 - **Live benchmark (`data/reports/benchmark_20261219_142106.json`, pre-MobileOne/Phase-2 baseline):**
   - `640×480` MSMF: `30.21` cam FPS, `29.99` proc FPS, `8.03 ms` inf mean (`9.80 ms` p95), `12.04 ms` latency mean (`16.45 ms` p95), `3.9%` norm. CPU, `388.8 MB` RSS.
   - `1280×720` MSMF: `30.22` cam FPS, `30.02` proc FPS, `9.14 ms` inf mean (`10.93 ms` p95), `14.60 ms` latency mean (`19.00 ms` p95), `8.8%` norm. CPU, `407.5 MB` RSS.
   - *(Re-run `benchmark.py` to measure `mobileone_hybrid_v1` CPU/latency alongside `HandTrackerWorker`.)*
-- **Docs hygiene:** Removed duplicate flat files previously left at `docs/*.md`; all docs now live cleanly under `docs/architecture/`, `docs/guides/`, and `docs/reference/` alongside `docs/README.md` and `docs/UPDATES.md`.
-- **Minor notice check:** `THIRD_PARTY_NOTICES.txt` now includes #12 MobileOne-S0 Gaze360 ONNX and #13 `uiautomation`/`comtypes`; optionally add `Pillow` and `hand_landmarker.task` explicitly before a public release tag.
+- **Docs hygiene:** Duplicate flat files previously left at `docs/*.md` are removed; all docs live cleanly under `docs/architecture/`, `docs/guides/`, and `docs/reference/` alongside `docs/README.md` and `docs/UPDATES.md`.
+- **Minor notice check:** `THIRD_PARTY_NOTICES.txt` includes #12 MobileOne-S0 Gaze360 ONNX and #13 `uiautomation`/`comtypes`; optionally add `Pillow` and `hand_landmarker.task` explicitly in a follow-up patch release.

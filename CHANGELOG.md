@@ -6,11 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
 ## [0.1.0] - 2026-12-19 (Pre-release)
+
+Tagged as **`v0.1.0`** (`489d336`). Initial standalone Windows 10/11 x64 early-access release.
 
 ### Added
 
-- **Invisible-by-Default Grid Snap & Overlay Visibility Toggle**:
+- **Release Packaging, CI Fixes & GitHub Pages Site (`fcc65b4`, `c2ac1f6`, `79e33c1`, `489d336`)**:
+  - `packaging/eye68.spec`: added `sklearn.kernel_ridge` and `sklearn.metrics.pairwise` hidden imports required by `rbf_kernel_ridge`.
+  - `.gitattributes`: enforced `*.bat text eol=crlf` for Windows batch scripts.
+  - `.github/workflows/windows-release.yml`: added `permissions: contents: write`, defaulted tag builds to `pyinstaller`, and added `softprops/action-gh-release@v2` (`prerelease: true`, attaching `EYE68-Setup-x64.exe` and `selftest.json`).
+  - `site/` and `.github/workflows/pages.yml`: multi-page GitHub Pages documentation site with interactive `4×4` Grid Snap simulator and automated deployment (`enablement: true`).
+  - Fresh `v0.1.0` installer built with PyInstaller 6.22.3 + Inno Setup 6.7.3 (`dist\EYE68-Setup-x64.exe`, `156,009,026` bytes / `148.78 MB`, SHA-256 `7D5862E7EBF1161DD695BA58BC4931136D79B8233270D2BF6A7524BB92649105`) bundling all 3 offline models.
+- **Invisible-by-Default Grid Snap & Overlay Visibility Toggle (`dd98033`)**:
   - `config/settings.py`: added `GridSettings.show_grid_overlay=False`; flipped defaults `GridSettings.enabled` `False → True` and `InteractionSettings.show_circle` `True → False`.
   - `desktop/tray.py`, `ui/dashboard.py`, `main.py`: added independent **Show Grid Overlay** tray/UI toggle (`_on_grid_visibility_toggled()`), renamed button to `4×4 Grid Snap`, and added `24 px` dead-zone + `140 ms` smooth glide when Grid Snap is OFF.
   - `tests/test_grid_mode.py`: added `test_grid_visibility_toggle_hides_overlay_without_disabling_cells()` (`14` grid tests; suite now totals **`59 passed`**).
@@ -42,7 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- `overlay/grid_overlay.py` (working tree): hides widget and skips `paintEvent()` whenever `not enabled or not show_grid_overlay` while keeping `cells` active.
+- `overlay/grid_overlay.py` (`dd98033`): hides widget and skips `paintEvent()` whenever `not enabled or not show_grid_overlay` while keeping `cells` active.
 - `interaction/gesture_controller.py` (`d35edbb`): replaced delayed one-finger downward-tap timer with hold-debounced **1-finger single click** / **2-finger double click** (latched once per hold, `hold=5` / `release=3` neutral frames, open-hand transition guard).
 - `interaction/element_detector.py`, `overlay/discovery_overlay.py`, `main.py` (`60dd140`, `d35edbb`): strict center-in-cell Grid Mode ownership, cell-anchored pill placement (`1-finger=click  2-finger=double`), softer active-cell fill alpha (`24/14`), and `max_elements_per_cell=80` override.
 - `tests/test_interaction.py` (`d35edbb`): replaced downward-tap test with `test_one_finger_single_click_and_two_finger_double_click_fire_once()`.
@@ -56,17 +66,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `tests/test_overlay_and_safety.py` (`a14c981`): updated static safety audit to allow-list only `interaction/click_executor.py`.
 - `installer.iss` (`a14c981`): shortcut icons point to embedded icon in `EYE68.exe`.
 - `.gitignore` (`a14c981`): ignores `models/*.task`, `.build_tmp/`, `data/`, `dist/`, and `build/`.
-- `docs/` (reorganization): removed duplicate flat markdown files; all docs live cleanly under `docs/architecture/`, `docs/guides/`, and `docs/reference/` with `docs/README.md`, `docs/UPDATES.md`, and new `docs/reference/GRID_MODE.md`.
+- `docs/` (`859018a`): removed duplicate flat markdown files; all docs live cleanly under `docs/architecture/`, `docs/guides/`, and `docs/reference/` with `docs/README.md`, `docs/UPDATES.md`, and new `docs/reference/GRID_MODE.md`.
+- `LICENSE` (`b7705d7`): changed from MIT template to All Rights Reserved notice referencing `THIRD_PARTY_NOTICES.txt`.
 
-## [0.1.0] - 2026-12-19
-
-### Added
+### Added (Initial Desktop Shell & Phase 1 Core)
 
 - **Windows Desktop Integration, Packaging & Release CI (`ba03e12`, `b7705d7`)**:
   - `config/paths.py` (dev/Nuitka/PyInstaller resolution & `%LOCALAPPDATA%\EYE68`), `THIRD_PARTY_NOTICES.txt`, `desktop/` (`single_instance.py`, `tray.py`, `hotkey.py`, `startup.py`), `assets/` icon generator, `packaging/`, `setup.bat`, `run-dev.bat`, `build.bat`, `installer.iss`, `.github/workflows/windows-release.yml`, and `tests/test_desktop_integration.py`.
 - **Core Gaze Tracking, Calibration, Overlay & Dashboard (`b24d358`, `b25d279`, `31b6124`, `281791e`)**:
   - `camera/capture.py` (threaded MSMF-preferred capture, `_acquire_capture()`, latest-frame mailbox), `tracking/` (`face_tracker.py`, `head_pose.py`, `eye_tracker.py`, `gaze_estimator.py`, `pipeline.py`), `calibration/` (`regression.py`, `calibrator.py`, `accuracy_test.py`), `filters/one_euro.py`, `overlay/virtual_cursor.py`, `ui/dashboard.py`, `main.py`, `benchmark.py`, `setup_windows.ps1`, initial docs, and GitHub templates/CI.
 
-### Changed
+### Fixed
 
-- `LICENSE` (`b7705d7`): changed from MIT template to All Rights Reserved notice referencing `THIRD_PARTY_NOTICES.txt`.
+- `build.bat`, `setup.bat`, `run-dev.bat` (`489d336`): converted LF-only batch scripts to CRLF (`cmd.exe` failed to resolve `:try_pyinstaller`) and removed unescaped parentheses inside `else (...)` in `build.bat`.
+- `desktop/startup.py`, `tests/test_grid_mode.py` (`79e33c1`): switched `winreg.OpenKey` → `winreg.CreateKeyEx` for fresh Windows runners and guarded Win32 `GWL_EXSTYLE` assertions behind `app.platformName() == "windows"` for offscreen CI runs.
+
+[Unreleased]: https://github.com/PRN-6/EYE/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/PRN-6/EYE/releases/tag/v0.1.0

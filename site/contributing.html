@@ -4,158 +4,146 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Contribute — EYE68</title>
-  <meta name="description" content="How to contribute code, documentation, tests, and ideas to EYE68 while preserving offline privacy and OS input safety isolation." />
+  <meta name="description" content="Contributor manual for EYE68: local workflow, OS input safety invariant, documentation rules, and open work areas." />
   <link rel="icon" type="image/png" href="assets/eye68.png" />
   <link rel="stylesheet" href="assets/style.css" />
 </head>
-<body>
+<body class="grid-marks">
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="index.html">
-        <img src="assets/eye68.png" alt="EYE68 Icon" />
-        <span>EYE<span class="accent">68</span></span>
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>EYE68</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a href="index.html">Home</a>
-        <a href="features.html">Features</a>
-        <a href="architecture.html">Architecture</a>
-        <a href="guide.html">Guide</a>
-        <a href="changelog.html">Changelog</a>
-        <a class="active" href="contributing.html">Contribute</a>
+        <a href="index.html"><span class="ix">01</span>Index</a>
+        <a href="features.html"><span class="ix">02</span>System</a>
+        <a href="architecture.html"><span class="ix">03</span>Architecture</a>
+        <a href="guide.html"><span class="ix">04</span>Field Guide</a>
+        <a href="changelog.html"><span class="ix">05</span>Log</a>
+        <a class="active" href="contributing.html"><span class="ix">06</span>Contribute</a>
       </nav>
-      <div class="nav-utils">
-        <a class="px-toggle on" href="https://github.com/PRN-6/EYE/releases" target="_blank" rel="noopener" data-latest-release data-release-label="nav">↓ Download</a>
-        <button class="px-toggle on" type="button" data-toggle-fx>ASCII FX: ON</button>
-        <button class="px-toggle on" type="button" data-toggle-crt>GLOW: ON</button>
+      <div class="nav-right">
+        <span id="nav-coord" class="nav-coord">0000 · 0000</span>
+        <button class="switch-btn on" type="button" data-toggle-fx>RETICLE: ON</button>
       </div>
     </div>
   </header>
 
-  <main class="container">
-    <div class="page-hero">
-      <span class="px-badge lime">OPEN SOURCE // CONTRIBUTORS</span>
-      <h1 style="margin-top:12px;">CONTRIBUTE TO EYE68</h1>
+  <main class="wrap">
+    <section class="page-header">
+      <p class="spec-kicker"><span>PLATE 06</span><span>OPEN SOURCE</span><span>CONTRIBUTING.md</span></p>
+      <h1>Help make gaze<br /><em>calmer</em> and safer.</h1>
       <p>
-        Every bug report, calibration experiment, documentation edit, UI tweak, and pull request helps make webcam-based
-        assistive interaction smoother, safer, and more accurate for everyone.
+        Bug reports, benchmark runs on different webcams, calibration experiments, documentation edits, and focused
+        pull requests are all welcome.
       </p>
-      <div class="cta-row" style="margin-top:16px;margin-bottom:0;">
-        <a class="btn primary" href="https://github.com/PRN-6/EYE/fork" target="_blank" rel="noopener">⑂ FORK REPO</a>
-        <a class="btn secondary" href="https://github.com/PRN-6/EYE/issues/new/choose" target="_blank" rel="noopener">+ OPEN ISSUE</a>
-        <a class="btn" href="https://github.com/PRN-6/EYE/pulls" target="_blank" rel="noopener">VIEW PRs</a>
+      <div class="action-row" style="margin-top:24px;margin-bottom:0;">
+        <a class="btn-flat" href="https://github.com/PRN-6/EYE/fork" target="_blank" rel="noopener">Fork Repository</a>
+        <a class="btn-flat ghost" href="https://github.com/PRN-6/EYE/issues/new/choose" target="_blank" rel="noopener">Open Issue</a>
+        <a class="u-link" href="https://github.com/PRN-6/EYE/pulls" target="_blank" rel="noopener">Pull requests →</a>
       </div>
-    </div>
+    </section>
 
-    <section class="section reveal" style="margin-top:0;">
-      <h2>Contribution Workflow</h2>
-      <div class="cards-2">
-        <article class="px-card">
-          <h3>Step 1–3 // Branch &amp; Setup</h3>
-          <div class="code-block">
-            <pre>git clone https://github.com/&lt;your-user&gt;/EYE.git
+    <section class="band reveal">
+      <aside class="band-aside">
+        <span class="band-num">§ 01 — WORKFLOW</span>
+        <h2>Local <em>loop.</em></h2>
+        <p>Use branch prefixes <code>feat/</code>, <code>fix/</code>, <code>docs/</code>, <code>perf/</code>, <code>test/</code>, <code>refactor/</code>, or <code>build/</code>.</p>
+      </aside>
+      <div>
+        <div class="code-block" style="margin-top:0;">
+          <pre>git clone https://github.com/&lt;your-user&gt;/EYE.git
 cd EYE
 git checkout -b feat/your-improvement
 setup.bat</pre>
-          </div>
-          <p style="font-size:12.5px;color:var(--muted);margin:0;">
-            Branch prefixes: <code>feat/</code>, <code>fix/</code>, <code>docs/</code>, <code>perf/</code>,
-            <code>test/</code>, <code>refactor/</code>, <code>build/</code>.
-          </p>
-        </article>
-        <article class="px-card">
-          <h3>Step 4–6 // Verify &amp; Benchmark</h3>
-          <div class="code-block">
-            <pre>.\.venv\Scripts\python.exe -m pytest -v
+        </div>
+        <div class="code-block">
+          <pre>.\.venv\Scripts\python.exe -m pytest -v
 .\.venv\Scripts\python.exe benchmark.py --seconds 5
 .\.venv\Scripts\python.exe main.py --self-test</pre>
-          </div>
-          <p style="font-size:12.5px;color:var(--muted);margin:0;">
-            Current baseline: <strong><code>59 passed</code></strong> including <code>tests/test_overlay_and_safety.py</code>.
-          </p>
-        </article>
-      </div>
-    </section>
-
-    <section class="section reveal">
-      <h2>PR Checklist &amp; Golden Rules</h2>
-      <div class="cards-3">
-        <article class="px-card highlight">
-          <h3>1. Document Changes</h3>
-          <ul class="px-list" style="font-size:12.5px;">
-            <li>Update <code>CHANGELOG.md</code> under <code>[Unreleased]</code>.</li>
-            <li>Update <code>docs/UPDATES.md</code> with files changed, <em>why</em>, and verification.</li>
-            <li>Update <code>THIRD_PARTY_NOTICES.txt</code> if adding/replacing libraries or models.</li>
-            <li>Update <code>docs/</code> subfolders when architecture, math, or gestures change.</li>
-          </ul>
-        </article>
-        <article class="px-card safe">
-          <h3>2. OS Input Safety</h3>
-          <ul class="px-list" style="font-size:12.5px;">
-            <li>Never call <code>SetCursorPos</code>, <code>mouse_event</code>, <code>SendInput</code>, <code>ShowCursor(False)</code>, <code>QCursor.setPos</code>, <code>pyautogui</code>, or <code>pynput</code> outside <code>click_executor.py</code>.</li>
-            <li>Never trigger OS clicks from gaze alone — explicit hold-debounced gestures only.</li>
-            <li>Keep <code>tests/test_overlay_and_safety.py</code> green.</li>
-          </ul>
-        </article>
-        <article class="px-card">
-          <h3>3. Offline &amp; Serialization</h3>
-          <ul class="px-list" style="font-size:12.5px;">
-            <li>Zero runtime network calls, telemetry, cloud APIs, or frame uploads.</li>
-            <li>Never use <code>pickle</code> — use versioned plain JSON schemas.</li>
-            <li>Resolve paths strictly via <code>config/paths.py</code>.</li>
-            <li>Keep tracking/UIA/grid/gesture logic headless &amp; unit-testable.</li>
-          </ul>
-        </article>
-      </div>
-    </section>
-
-    <section class="section reveal">
-      <h2>Commit Style (Conventional Commits)</h2>
-      <div class="code-block">
-        <pre>feat(grid): add switch-margin hysteresis across cell borders
+        </div>
+        <p style="font-size:13px;color:var(--muted);margin:14px 0 6px;">Conventional commit specimens:</p>
+        <div class="code-block">
+          <pre>feat(grid): add switch-margin hysteresis across cell borders
 fix(interaction): extend post-pinch click guard on release
-docs(reference): document MobileOne-S0 hybrid features and drift fix
-test(filters): verify open-hand move gating and fist lock</pre>
+docs(reference): document MobileOne-S0 hybrid features and drift fix</pre>
+        </div>
       </div>
     </section>
 
-    <section class="section reveal">
-      <h2>Great Ways to Jump In</h2>
-      <div class="cards-2">
-        <article class="px-card">
-          <h3>Calibration &amp; Benchmarks</h3>
-          <ul class="px-list" style="font-size:13px;">
-            <li>Run <code>benchmark.py --seconds 5</code> with <code>mobileone_hybrid_v1</code> + <code>HandTrackerWorker</code> and share real numbers.</li>
-            <li>Build multi-condition accuracy plotting scripts (bright / dim / glasses / head movement).</li>
-            <li>Test cross-monitor spanning calibration for Phase 3.</li>
-          </ul>
-        </article>
-        <article class="px-card">
-          <h3>Packaging, UX &amp; Docs</h3>
-          <ul class="px-list" style="font-size:13px;">
-            <li>Rebuild &amp; verify <code>EYE68-Setup-x64.exe</code> on a clean Windows 10/11 VM without Python.</li>
-            <li>Explore DirectML / GPU execution provider support for ONNX Runtime.</li>
-            <li>Design optional right-click / scroll gestures without breaking click safety isolation.</li>
-          </ul>
-        </article>
+    <section class="band reveal">
+      <aside class="band-aside">
+        <span class="band-num">§ 02 — INVARIANTS</span>
+        <h2>Non-negotiable <em>rules.</em></h2>
+        <p>PRs must satisfy these five checks before merge.</p>
+      </aside>
+      <ol class="spec-list numbered">
+        <li><div><strong>Document every change</strong> — Update <code>CHANGELOG.md</code> under <code>[Unreleased]</code>, record module edits and verification in <code>docs/UPDATES.md</code>, and refresh <code>THIRD_PARTY_NOTICES.txt</code> when adding libraries or models.</div></li>
+        <li><div><strong>Preserve OS input safety</strong> — Never call <code>SetCursorPos</code>, <code>mouse_event</code>, <code>SendInput</code>, <code>ShowCursor(False)</code>, <code>QCursor.setPos</code>, <code>pyautogui</code>, or <code>pynput</code> outside <code>interaction/click_executor.py</code>.</div></li>
+        <li><div><strong>Stay 100% offline</strong> — Zero runtime network requests, telemetry, cloud APIs, or frame uploads.</div></li>
+        <li><div><strong>Use plain versioned JSON</strong> — Never use <code>pickle</code> or execute untrusted data.</div></li>
+        <li><div><strong>Keep paths &amp; tests clean</strong> — Resolve bundled assets and user data via <code>config/paths.py</code>, and keep tracking, UIA, grid, and gesture modules headless and unit-testable.</div></li>
+      </ol>
+    </section>
+
+    <section class="band reveal" style="border-bottom:none;">
+      <aside class="band-aside">
+        <span class="band-num">§ 03 — OPEN WORK</span>
+        <h2>Where to <em>start.</em></h2>
+      </aside>
+      <div>
+        <div class="ledger">
+          <div class="ledger-row" style="cursor:default;">
+            <span class="ledger-ix">01</span>
+            <span class="ledger-title">Benchmark Refresh</span>
+            <span class="ledger-desc">Measure FPS, latency, CPU, and RAM with <code>mobileone_hybrid_v1</code> + <code>HandTrackerWorker</code> enabled.</span>
+            <span class="ledger-arrow">·</span>
+          </div>
+          <div class="ledger-row" style="cursor:default;">
+            <span class="ledger-ix">02</span>
+            <span class="ledger-title">Clean-VM Validation</span>
+            <span class="ledger-desc">Test <code>EYE68-Setup-x64.exe</code> on a fresh Windows 10/11 VM with zero Python installed.</span>
+            <span class="ledger-arrow">·</span>
+          </div>
+          <div class="ledger-row" style="cursor:default;">
+            <span class="ledger-ix">03</span>
+            <span class="ledger-title">Multi-Monitor Spanning</span>
+            <span class="ledger-desc">Extend calibration across adjacent displays simultaneously (Phase 3).</span>
+            <span class="ledger-arrow">·</span>
+          </div>
+          <div class="ledger-row" style="cursor:default;">
+            <span class="ledger-ix">04</span>
+            <span class="ledger-title">DirectML / GPU Option</span>
+            <span class="ledger-desc">Add optional GPU execution provider selection for ONNX Runtime.</span>
+            <span class="ledger-arrow">·</span>
+          </div>
+          <div class="ledger-row" style="cursor:default;">
+            <span class="ledger-ix">05</span>
+            <span class="ledger-title">Right-Click &amp; Scroll</span>
+            <span class="ledger-desc">Prototype opt-in gestures isolated strictly inside <code>interaction/click_executor.py</code>.</span>
+            <span class="ledger-arrow">·</span>
+          </div>
+        </div>
+        <p class="note-line" style="margin-top:24px;">
+          Full policy links:
+          <a class="u-link" href="https://github.com/PRN-6/EYE/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">CONTRIBUTING.md</a> ·
+          <a class="u-link" href="https://github.com/PRN-6/EYE/blob/main/SECURITY.md" target="_blank" rel="noopener">SECURITY.md</a> ·
+          <a class="u-link" href="https://github.com/PRN-6/EYE/blob/main/CODE_OF_CONDUCT.md" target="_blank" rel="noopener">CODE_OF_CONDUCT.md</a>
+        </p>
       </div>
-      <p style="font-size:12px;color:var(--muted);margin-top:16px;">
-        Read the full guidelines in <a href="https://github.com/PRN-6/EYE/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">CONTRIBUTING.md</a>,
-        report vulnerabilities responsibly via <a href="https://github.com/PRN-6/EYE/blob/main/SECURITY.md" target="_blank" rel="noopener">SECURITY.md</a>,
-        and follow <a href="https://github.com/PRN-6/EYE/blob/main/CODE_OF_CONDUCT.md" target="_blank" rel="noopener">CODE_OF_CONDUCT.md</a>.
-      </p>
     </section>
   </main>
 
   <footer>
     <div class="footer-inner">
-      <span>EYE68 v0.1.0 // Built by <a href="https://github.com/PRN-6" target="_blank" rel="noopener">PRN-6</a> &amp; Contributors</span>
+      <span>EYE68 v0.1.0 — Plate 06: Contributing Manual</span>
       <div class="footer-links">
-        <a href="https://github.com/PRN-6/EYE/releases" target="_blank" rel="noopener" data-latest-release>Releases</a>
-        <a href="index.html">Home</a>
-        <a href="features.html">Features</a>
+        <a href="index.html">Index</a>
+        <a href="features.html">System</a>
         <a href="architecture.html">Architecture</a>
-        <a href="guide.html">Guide</a>
-        <a href="changelog.html">Changelog</a>
+        <a href="guide.html">Field Guide</a>
+        <a href="changelog.html">Log</a>
       </div>
     </div>
   </footer>

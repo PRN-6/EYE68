@@ -1,6 +1,6 @@
 # Grid Mode Reference (`overlay/grid_overlay.py`)
 
-Optional/default screen-partitioning targeting mode (`a3e87e1`, calibration-anchored matching in `e5b99b3`, strict cell ownership in `60dd140`, and invisible-by-default Grid Snap UX in the current working tree) that makes eye-gaze region selection accurate, clutter-free, and flicker-free even on dense UIs or near inward-pulled screen corners.
+Optional/default screen-partitioning targeting mode introduced across `v0.1.0` (`a3e87e1`, calibration-anchored matching in `e5b99b3`, strict cell ownership in `60dd140`, and invisible-by-default Grid Snap UX in `dd98033`) that makes eye-gaze region selection accurate, clutter-free, and flicker-free even on dense UIs or near inward-pulled screen corners.
 
 By default, fresh settings start in **invisible Grid Snap** mode: `enabled=True`, `show_grid_overlay=False`, and `InteractionSettings.show_circle=False` — giving accurate `4×4` cell snapping and full-cell UI element discovery with zero screen clutter unless the user toggles **Grid: Visible** or **Circle: Visible**.
 
