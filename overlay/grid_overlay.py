@@ -421,7 +421,7 @@ class GridOverlay(QWidget):
             self.screen = screen
             self._sync_geometry()
         self._cells = build_grid_cells(self.screen, settings.rows, settings.cols)
-        if not settings.enabled and self.isVisible():
+        if (not settings.enabled or not settings.show_grid_overlay) and self.isVisible():
             self.hide()
         self.update()
 
@@ -440,7 +440,11 @@ class GridOverlay(QWidget):
         self._overlap_frac = float(overlap_frac)
         self._circle_phys = circle_phys
         self._is_steering = bool(is_steering)
-        if self.settings.enabled and not self.isVisible():
+        if not self.settings.enabled or not self.settings.show_grid_overlay:
+            if self.isVisible():
+                self.hide()
+            return
+        if not self.isVisible():
             self.show()
         self.update()
 
@@ -458,7 +462,7 @@ class GridOverlay(QWidget):
         return QPointF(lx - self.x(), ly - self.y())
 
     def paintEvent(self, _event: Any) -> None:
-        if not self.settings.enabled:
+        if not self.settings.enabled or not self.settings.show_grid_overlay:
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)

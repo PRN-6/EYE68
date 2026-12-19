@@ -10,12 +10,12 @@ Runs on a dedicated background COM/UIA thread (`EYE68-UIADetector`) using `uiaut
 - **Fast batched scanning (`_scan_windows_batched`):**
   1. Uses `_probe_offsets()` across the ring or clipped grid cell to identify up to 3 top-level windows underneath.
   2. Executes a **single cross-process `FindAllBuildCache`** per window (caching `BoundingRectangle` + control metadata) instead of slow recursive per-node RPC calls.
-  3. Supports optional `clip_rect` for Grid Mode full-cell scanning (`GridSettings.scan_full_cell = True`).
+  3. **Strict Grid Mode cell ownership (`clip_rect`):** requires each element's center `(ecx, ecy)` to fall strictly inside `[cl, cr) × [ct, cb)` so neighboring cell controls never bleed in.
 - **Interactive controls:** `Button`, `CheckBox`, `ComboBox`, `Edit`, `Hyperlink`, `ListItem`, `MenuItem`, `RadioButton`, `TabItem`, `TreeItem`, `SplitButton`, `Tab`, plus named elements exposing `InvokePattern`.
 - **Filtering, dedupe & ordering:**
   - Excludes EYE68's own PID, offscreen/disabled controls, tiny/oversized containers, and patternless wrapper containers.
   - Deduplicates overlapping rects (innermost/smaller control wins; duplicate if center dist `≤ 6 px` or IoU `> 0.72`; drops enclosing containers when `cand_area > ex_area * 1.25` and containment `≥ 0.72`).
-  - Numbers all kept elements in clean reading order up to `max_detected_elements` (`60`).
+  - Numbers all kept elements in reading order up to `max_detected_elements` (`60` free ring; `max(60, max_elements_per_cell=80)` in Grid Mode).
 
 ## 2. Hand Tracking Worker (`tracking/hand_tracker.py`)
 
@@ -26,21 +26,23 @@ Runs on a dedicated background COM/UIA thread (`EYE68-UIADetector`) using `uiaut
 
 ## 3. Gesture State Machine (`interaction/gesture_controller.py`)
 
-Distances are normalized by `hand_scale = dist(wrist[0], middle_mcp[9])` for camera-distance invariance.
+Distances are normalized by `hand_scale = dist(wrist[0], middle_mcp[9])` for camera-distance invariance. As of `d35edbb`, click poses are hold-debounced and latched with **no delayed double-click timer** (`flush_timers()` is a no-op).
 
 | Gesture | Detection Rule | Output | Action |
 | --- | --- | --- | --- |
-| **Open hand** | All 4 fingers extended & `pinch_ratio >= 0.45` (`hold=2`, `release=2` frames) | `move_cursor_active = True` | Unlocks eye-gaze steering; blocks pinch/click gestures while active. Fist or lowering hand locks at `0.00 px` shake. |
+| **Open hand** | All 4 fingers extended & `pinch_ratio >= 0.45` (`hold=2`, `release=2` frames) | `move_cursor_active = True` | Unlocks eye-gaze steering; latches clicks & blocks pinch/click poses while active. Fist or lowering hand locks at `0.00 px` shake. |
 | **Pinch touch** | `dist(thumb[4], index[8]) / hand_scale <= 0.37` for `2` frames (`open >= 0.45`, `260 ms` cooldown, `repeat_hold_ms=0.0`) | `PINCH_CYCLE` | Advances strictly **one** detected element per deliberate pinch and calls `snap_to_element()`. |
-| **One-finger single tap** | Index extended, ≥2 others curled, `pinch_ratio >= 0.56`, outside `550 ms` post-pinch guard; downward tap (`vel >= 1.25` or `delta >= 0.19`); no 2nd tap in `420 ms` | `SINGLE_CLICK` | Calls `ClickExecutor.click(tx, ty, double=False)` (`500 ms` cooldown). |
-| **One-finger double tap** | Second downward tap inside `420 ms` window | `DOUBLE_CLICK` | Calls `ClickExecutor.click(tx, ty, double=True)` (`500 ms` cooldown). |
+| **1 finger (index only)** | Index extended, middle/ring/pinky curled, `pinch_ratio >= 0.56`, outside `550 ms` post-pinch guard, held for `finger_click_hold_frames = 5` frames | `SINGLE_CLICK` | Calls `ClickExecutor.click(tx, ty, double=False)` **once per hold**; resets after `3` neutral frames (`500 ms` cooldown). |
+| **2 fingers (index + middle)** | Index & middle extended, ring/pinky curled, `pinch_ratio >= 0.56`, outside `550 ms` post-pinch guard, held for `finger_click_hold_frames = 5` frames | `DOUBLE_CLICK` | Calls `ClickExecutor.click(tx, ty, double=True)` **once per hold**; resets after `3` neutral frames (`500 ms` cooldown). |
 
-Both pinch press **and** pinch release reset the `post_pinch_click_guard_ms` (`550 ms`) window so releasing a pinch never triggers an accidental click.
+Additional safeguards:
+- Both pinch press **and** pinch release reset `post_pinch_click_guard_ms` (`550 ms`).
+- Mid-transition open palm (`open_hand_pose`) clears click streaks so raising or lowering an open hand never fires a stray 1-/2-finger click.
 
 ## 4. Discovery Ring Overlay (`overlay/discovery_overlay.py`)
 
 - Frameless, transparent, topmost, click-through, tool-window, no-activate Win32 overlay sized tightly around the ring/cell and element boxes.
-- Draws dashed outer circle (or radar sweep while scanning), **non-overlapping numbered badges** for dense rows, highlighted pill label for the selected element, and expanding single/double-click ripple (`0.45 s`).
+- Draws optional outer dashed circle / radar sweep (`set_show_circle(visible)`), **non-overlapping numbered badges**, highlighted pill label anchored snugly below the active grid cell (`clip_rect_phys`) or ring (`1-finger=click  2-finger=double`), and expanding single/double-click ripple (`0.45 s`).
 
 ## 5. Isolated Click Execution (`interaction/click_executor.py`)
 
@@ -53,14 +55,15 @@ Both pinch press **and** pinch release reset the `post_pinch_click_guard_ms` (`5
 | Setting | Default | Notes |
 | --- | ---: | --- |
 | `enable_discovery_ring` | `True` | Scan controls when locked or in Grid Mode |
+| `show_circle` | `False` | Hidden by default; toggleable in Controls, Settings & tray (`Show Circle`) |
 | `ring_appear_delay_ms` / `ring_radius_px` | `160.0` / `140` | Dwell delay & circle radius (physical px) |
-| `max_detected_elements` | `60` | Max numbered controls returned |
+| `max_detected_elements` | `60` | Free-ring element cap (`max_elements_per_cell=80` in Grid Snap mode) |
 | `enable_hand_gestures` / `enable_click_actions` | `True` / `True` | Both toggleable in UI/tray |
 | `open_hand_hold_frames` / `release_frames` | `2` / `2` | Debounce for open-hand move gate |
 | `pinch_close_ratio` / `pinch_open_ratio` | `0.37` / `0.45` | Pinch hysteresis |
 | `pinch_hold_frames` / `pinch_cooldown_ms` | `2` / `260.0` | Debounce & cooldown |
 | `pinch_repeat_hold_ms` | `0.0` | Strictly 1 element per deliberate pinch |
 | `post_pinch_click_guard_ms` | `550.0` | Blocks accidental clicks after pinch/release |
-| `one_finger_min_pinch_ratio` | `0.56` | Minimum thumb separation for taps |
-| `one_finger_tap_velocity` / `delta` | `1.25` / `0.19` | Downward tap trigger thresholds |
-| `double_click_window_ms` / `click_cooldown_ms` | `420.0` / `500.0` | Single vs double click timing |
+| `one_finger_min_pinch_ratio` | `0.56` | Minimum thumb separation for 1-/2-finger clicks |
+| `finger_click_hold_frames` / `release_frames` | `5` / `3` | Hold-debounce & neutral-reset frame counts |
+| `click_cooldown_ms` | `500.0` | Minimum interval between clicks |

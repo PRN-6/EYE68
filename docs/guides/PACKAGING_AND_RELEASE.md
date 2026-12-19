@@ -44,7 +44,7 @@ Recorded in `README.md` and `dist/selftest.json` *(captured prior to commits `ac
 - `webcam`: `true` (`Camera 0 (MSMF, 1280x720)`)
 
 > **Before tagging a public release:**
-> 1. Rebuild `dist\EYE68-Setup-x64.exe` from `HEAD` (`a3e87e1`+) so `hand_landmarker.task`, `mobileone_s0_gaze.onnx`, `uiautomation`, `comtypes`, and `overlay/grid_overlay.py` are verified inside the bundle.
+> 1. Rebuild `dist\EYE68-Setup-x64.exe` from `HEAD` (after committing current working-tree edits) so `hand_landmarker.task`, `mobileone_s0_gaze.onnx`, `uiautomation`, `comtypes`, invisible-by-default Grid Snap, and gesture updates are verified inside the bundle.
 > 2. Test `EYE68-Setup-x64.exe` on a clean Windows 10/11 VM/PC without Python installed.
 > 3. Optionally add `Pillow` and `hand_landmarker.task` entries explicitly to `THIRD_PARTY_NOTICES.txt`.
 

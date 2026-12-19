@@ -12,6 +12,7 @@ import argparse
 import ctypes
 import json
 import logging
+import math
 import os
 import sys
 import threading
@@ -271,6 +272,7 @@ class Eye68Controller(QObject):
         self.tray = Eye68TrayIcon(self)
         self.tray.set_click_actions_checked(self.settings.interaction.enable_click_actions)
         self.tray.set_grid_mode_checked(self.settings.grid.enabled)
+        self.tray.set_grid_visibility_checked(self.settings.grid.show_grid_overlay)
         self.tray.set_circle_checked(self.settings.interaction.show_circle)
         self.hotkey = GlobalHotkeyManager(self._on_emergency_hotkey)
 
@@ -395,6 +397,7 @@ class Eye68Controller(QObject):
         self.dashboard.accuracy_test_requested.connect(self.start_accuracy_test)
         self.dashboard.overlay_toggled.connect(self._on_overlay_toggled)
         self.dashboard.grid_mode_toggled.connect(self._on_grid_mode_toggled)
+        self.dashboard.grid_visibility_toggled.connect(self._on_grid_visibility_toggled)
         self.dashboard.circle_visibility_toggled.connect(self._on_circle_visibility_toggled)
         self.dashboard.camera_changed.connect(self._on_camera_changed)
         self.dashboard.gaze_backend_changed.connect(self._on_gaze_backend_changed)
@@ -417,6 +420,7 @@ class Eye68Controller(QObject):
         self.tray.settings_requested.connect(self.dashboard.show_settings_tab)
         self.tray.toggle_overlay_requested.connect(self._tray_toggle_overlay)
         self.tray.toggle_grid_mode_requested.connect(self._on_grid_mode_toggled)
+        self.tray.toggle_grid_visibility_requested.connect(self._on_grid_visibility_toggled)
         self.tray.toggle_circle_requested.connect(self._on_circle_visibility_toggled)
         self.tray.toggle_click_actions_requested.connect(self._tray_toggle_clicks)
         self.tray.exit_requested.connect(self.exit_app)
@@ -503,6 +507,19 @@ class Eye68Controller(QObject):
             self.grid_overlay.update_state(-1, 0.0, circle_phys=None, is_steering=False)
         else:
             self.grid_overlay.hide_overlay()
+        self.settings.save()
+
+    def _on_grid_visibility_toggled(self, visible: bool) -> None:
+        flag = bool(visible)
+        self.settings.grid.show_grid_overlay = flag
+        self.grid_overlay.update_config(self.settings.grid, self.screen_info)
+        if not flag:
+            self.grid_overlay.hide_overlay()
+        elif self.settings.grid.enabled and self.pipeline.is_running and self._cal_window is None and self._acc_window is None:
+            idx = self._active_grid_cell.index if self._active_grid_cell is not None else -1
+            self.grid_overlay.update_state(idx, self._active_grid_frac, circle_phys=None, is_steering=False)
+        self.dashboard.set_grid_visibility_ui(flag)
+        self.tray.set_grid_visibility_checked(flag)
         self.settings.save()
 
     def _on_circle_visibility_toggled(self, visible: bool) -> None:
@@ -988,6 +1005,7 @@ class Eye68Controller(QObject):
         grid_changed = grid_sig != self._last_grid_sig
         self._last_grid_sig = grid_sig
         self.tray.set_grid_mode_checked(bool(self.settings.grid.enabled))
+        self.tray.set_grid_visibility_checked(bool(self.settings.grid.show_grid_overlay))
         self.tray.set_circle_checked(bool(self.settings.interaction.show_circle))
         self.discovery_overlay.set_show_circle(bool(self.settings.interaction.show_circle))
         self.grid_overlay.set_show_circle(bool(self.settings.interaction.show_circle))
@@ -1271,7 +1289,9 @@ class Eye68Controller(QObject):
                     self.discovery_overlay.update()
         else:
             if not stab.is_element_locked and not self._ring_active:
-                self._cursor_phys = (stab.x, stab.y)
+                # Apply a gentle 24 px dead-zone in non-grid mode so micro-jitter never shakes the cursor.
+                if math.hypot(stab.x - self._cursor_phys[0], stab.y - self._cursor_phys[1]) >= 24.0:
+                    self._cursor_phys = (stab.x, stab.y)
 
         # Manage discovery ring lifecycle automatically from fixation-lock state (free mode)
         # or keep active grid cell's numbered elements visible (grid mode).
@@ -1298,18 +1318,22 @@ class Eye68Controller(QObject):
         use_smooth_glide = bool(
             stab.is_element_locked
             or (grid_enabled and self._active_grid_cell is not None)
+            or (not grid_enabled and not self._ring_active)
         )
-        if stab.is_element_locked or self._ring_active or (grid_enabled and self._active_grid_cell is not None):
-            draw_x, draw_y = self._cursor_phys
+        draw_x, draw_y = self._cursor_phys
+        if stab.is_element_locked:
+            glide_ms = 180.0
+        elif grid_enabled and self._active_grid_cell is not None:
+            glide_ms = float(self.settings.grid.cursor_glide_ms)
         else:
-            draw_x, draw_y = stab.x, stab.y
+            glide_ms = 140.0
         self.overlay.update_cursor_physical(
             phys_x=draw_x,
             phys_y=draw_y,
             fade_opacity=stab.opacity,
             is_frozen=stab.is_frozen,
             smooth_glide=use_smooth_glide,
-            glide_ms=180.0 if stab.is_element_locked else float(self.settings.grid.cursor_glide_ms),
+            glide_ms=glide_ms,
             now_ts=now_ui,
         )
 

@@ -8,12 +8,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Invisible-by-Default Grid Snap & Overlay Visibility Toggle (working tree)**:
+  - `config/settings.py`: added `GridSettings.show_grid_overlay=False`; flipped defaults `GridSettings.enabled` `False → True` and `InteractionSettings.show_circle` `True → False`.
+  - `desktop/tray.py`, `ui/dashboard.py`, `main.py`: added independent **Show Grid Overlay** tray/UI toggle (`_on_grid_visibility_toggled()`), renamed button to `4×4 Grid Snap`, and added `24 px` dead-zone + `140 ms` smooth glide when Grid Snap is OFF.
+  - `tests/test_grid_mode.py`: added `test_grid_visibility_toggle_hides_overlay_without_disabling_cells()` (`14` grid tests; suite now totals **`59 passed`**).
+- **Circle Visibility Toggle & Dense Cell Cap (`d35edbb`)**:
+  - `config/settings.py`: `InteractionSettings.show_circle`, `finger_click_hold_frames=5`, `finger_click_release_frames=3`, `GridSettings.max_elements_per_cell=80`.
+  - `overlay/discovery_overlay.py`, `overlay/grid_overlay.py`: `set_show_circle(visible)` hiding dashed circle outlines while preserving boxes, badges, and status pills.
+  - `desktop/tray.py`, `ui/dashboard.py`, `main.py`: synced **Show Circle** toggle across Controls, Settings, tray, and overlays.
+  - `tests/test_grid_mode.py`: `test_strict_grid_cell_ownership_excludes_neighbor_elements` (`60dd140`) and `test_show_circle_toggle_hides_circles_and_roundtrips` (`d35edbb`).
 - **Calibration-Anchored Grid Matching & Smooth Glide (`e5b99b3`)**:
   - `calibration/calibrator.py`: persists per-target `calibration_anchors` (design-space centroids, `cv_error_px`, sample count, mean predicted coords) in profile JSON.
   - `overlay/grid_overlay.py`: `CalibrationAnchor`, `build_calibration_anchors()` (with backward-compatible inference from `model.x_fit` for older RBF profiles), and `select_grid_cell_calibrated()` (Gaussian anchor similarity blended with `cv_mean_px`-scaled circle-overlap area).
   - `overlay/virtual_cursor.py`: 60 Hz smoothstep ease-in-out `tick_animation()` / `smooth_glide`.
   - `config/settings.py`: `GridSettings.switch_margin=0.14`, `cell_switch_dwell_ms=220.0`, `cursor_glide_ms=420.0`, `use_calibration_matching=True`.
-  - `tests/test_grid_mode.py`: +4 tests (11 total) — suite now totals **`56 passed`**.
 - **Grid Mode & Interaction Refinements (`a3e87e1`)**:
   - `overlay/grid_overlay.py`: optional click-through `R×C` grid overlay (default `4×4`) selecting the cell with highest vectorized circle-rectangle overlap area (with switch-margin hysteresis) and drawing enclosing/live steering circles.
   - `config/settings.py`: `GridSettings` (`enabled=False`, `scan_full_cell=True`), `FilterSettings.open_hand_move_enabled`, `InteractionSettings.open_hand_*`, `pinch_repeat_hold_ms=0.0`, and `post_pinch_click_guard_ms=550.0`.
@@ -32,6 +40,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- `overlay/grid_overlay.py` (working tree): hides widget and skips `paintEvent()` whenever `not enabled or not show_grid_overlay` while keeping `cells` active.
+- `interaction/gesture_controller.py` (`d35edbb`): replaced delayed one-finger downward-tap timer with hold-debounced **1-finger single click** / **2-finger double click** (latched once per hold, `hold=5` / `release=3` neutral frames, open-hand transition guard).
+- `interaction/element_detector.py`, `overlay/discovery_overlay.py`, `main.py` (`60dd140`, `d35edbb`): strict center-in-cell Grid Mode ownership, cell-anchored pill placement (`1-finger=click  2-finger=double`), softer active-cell fill alpha (`24/14`), and `max_elements_per_cell=80` override.
+- `tests/test_interaction.py` (`d35edbb`): replaced downward-tap test with `test_one_finger_single_click_and_two_finger_double_click_fire_once()`.
 - `filters/one_euro.py` (`e5b99b3`): computes confidence-adaptive One Euro filter strictly once per frame so `dt` and derivative velocity stay accurate in every mode; calms open-hand steering cutoffs.
 - `main.py`, `ui/dashboard.py` (`e5b99b3`): added `_refresh_grid_anchors()`, pending-cell dwell timer (`cell_switch_dwell_ms`), smoothstep cursor glide, and dashboard spinboxes for cell hold delay & glide time.
 - `interaction/element_detector.py` (`a3e87e1`): upgraded to single cross-process batched `FindAllBuildCache` per window (up to 3 windows), optional `clip_rect` full-cell scanning, wrapper pruning, reading-order numbering, and `max_detected_elements` `12 → 60`.

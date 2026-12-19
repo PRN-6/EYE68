@@ -1,6 +1,8 @@
 # Grid Mode Reference (`overlay/grid_overlay.py`)
 
-Optional screen-partitioning targeting mode (`a3e87e1`, upgraded with calibration-anchored matching in `e5b99b3`) that makes eye-gaze region selection accurate and flicker-free even on dense UIs or near inward-pulled screen corners.
+Optional/default screen-partitioning targeting mode (`a3e87e1`, calibration-anchored matching in `e5b99b3`, strict cell ownership in `60dd140`, and invisible-by-default Grid Snap UX in the current working tree) that makes eye-gaze region selection accurate, clutter-free, and flicker-free even on dense UIs or near inward-pulled screen corners.
+
+By default, fresh settings start in **invisible Grid Snap** mode: `enabled=True`, `show_grid_overlay=False`, and `InteractionSettings.show_circle=False` — giving accurate `4×4` cell snapping and full-cell UI element discovery with zero screen clutter unless the user toggles **Grid: Visible** or **Circle: Visible**.
 
 ## 1. Concept
 
@@ -25,34 +27,37 @@ Instead of aiming a tiny cursor directly at small icons, **Grid Mode** splits th
 
 ## 3. Visual States
 
-- **Active cell:** `#D4FF00` border fill (`alpha 42` steering / `26` parked), dashed enclosing circle centered on the cell, label with score/overlap percentage (e.g. `R2C3 (68%)`).
+- **Hidden overlay (`show_grid_overlay=False`, default):** `GridOverlay` stays completely hidden and skips `paintEvent()`, while `cells` and calibration-anchored cell snapping remain fully active.
+- **Active cell (`show_grid_overlay=True`):** `#D4FF00` border with subtle fill (`alpha 24` steering / `14` parked), optional dashed enclosing circle centered on the cell (`set_show_circle(visible)`), label with score/overlap percentage (e.g. `R2C3 (68%)`).
 - **Inactive cells:** subtle grid lines controlled by `show_grid_lines` and `grid_line_opacity`.
-- **While steering:** draws the dashed live gaze overlap circle at the effective radius so users see which cell covers the most area.
+- **While steering:** draws the dashed live gaze overlap circle at the effective radius (when both `show_grid_overlay=True` and `show_circle=True`) so users see which cell covers the most area.
 
 ## 4. Integration with UIA Element Discovery
 
-When `GridSettings.enabled` and `GridSettings.scan_full_cell` are both `True`, `Eye68Controller` passes:
+When `GridSettings.enabled` is `True`, `Eye68Controller` restricts scans strictly to the active cell (`clip_rect = active_cell.rect_tuple`), passing:
 - `center = active_cell.center_phys`
 - `radius_override = active_cell.enclosing_radius_phys`
-- `clip_rect = active_cell.rect_tuple`
+- `max_elements_override = max(max_detected_elements, max_elements_per_cell)` (default `80`)
 
-`ElementDetector` then scans the entire selected cell via batched `FindAllBuildCache`, allowing pinch-cycling through every interactive button/link inside that region.
+`ElementDetector` enforces **strict center-in-cell ownership** (`cl <= ecx < cr and ct <= ecy < cb`) inside batched `FindAllBuildCache`, preventing neighboring cells' controls from bleeding in. `DiscoveryRingOverlay` anchors its status pill snugly below `clip_rect_phys`.
 
 ## 5. `GridSettings` Defaults (`config/settings.py`)
 
 | Setting | Default | Description |
 | --- | ---: | --- |
-| `enabled` | `False` | Toggleable in dashboard Controls, Settings, and system tray (`4×4 Grid Mode`) |
+| `enabled` | `True` | Toggleable in dashboard Controls (`4×4 Grid Snap`), Settings, and tray (`4×4 Grid Mode`) |
+| `show_grid_overlay` | `False` | Independent overlay visibility (lines, cell box, labels); targeting stays active when `False` |
 | `rows` / `cols` | `4` / `4` | Grid dimensions (`2`–`8`) |
-| `show_grid_lines` | `True` | Draw inactive cell borders |
-| `show_cell_labels` | `True` | Show `R#C#` labels (and percentage on active cell) |
+| `show_grid_lines` | `True` | Draw inactive cell borders when overlay is visible |
+| `show_cell_labels` | `True` | Show `R#C#` labels (and percentage on active cell) when overlay is visible |
 | `grid_line_opacity` | `0.24` | Opacity of inactive grid lines (`0.05`–`0.8`) |
-| `scan_full_cell` | `True` | Clip UIA discovery to full active cell bounds |
+| `scan_full_cell` | `True` | Restrict UIA discovery to active cell bounds |
 | `switch_margin` | `0.14` | Score margin required to switch off the current cell |
 | `cell_switch_dwell_ms` | `220.0` | Hold delay before committing a cell switch (configurable `0`–`800 ms`) |
 | `cursor_glide_ms` | `420.0` | Smoothstep ease-in-out cursor glide duration (configurable `120`–`1000 ms`) |
 | `use_calibration_matching` | `True` | Blend design-space calibration anchors with overlap area |
+| `max_elements_per_cell` | `80` | Element scan cap per grid cell |
 
 ## 6. Verification
 
-Tested in `tests/test_grid_mode.py` (**`11` tests**): screen partitioning, overlap area accuracy, border selection, hysteresis preventing flicker, smoothstep cursor glide interpolation/settling, calibration-anchored snapping of inward-pulled corners, backward-compatible RBF profile anchor inference, `GridSettings` JSON roundtrip, and Win32 extended overlay styles.
+Tested in `tests/test_grid_mode.py` (**`14` tests**): screen partitioning, overlap area accuracy, border selection & hysteresis, smoothstep cursor glide interpolation/settling, calibration-anchored corner snapping, backward-compatible RBF anchor inference, strict grid-cell ownership excluding neighbor elements, `show_circle` and `show_grid_overlay` defaults/roundtrip, invisible-overlay active-cells check, `GridSettings` JSON roundtrip, and Win32 extended overlay styles.

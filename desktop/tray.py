@@ -19,6 +19,7 @@ class Eye68TrayIcon(QObject):
     settings_requested = Signal()
     toggle_overlay_requested = Signal()
     toggle_grid_mode_requested = Signal(bool)
+    toggle_grid_visibility_requested = Signal(bool)
     toggle_circle_requested = Signal(bool)
     toggle_click_actions_requested = Signal(bool)
     exit_requested = Signal()
@@ -54,13 +55,19 @@ class Eye68TrayIcon(QObject):
 
         self._act_grid = QAction("4×4 Grid Mode", self._menu)
         self._act_grid.setCheckable(True)
-        self._act_grid.setChecked(False)
+        self._act_grid.setChecked(True)
         self._act_grid.toggled.connect(self.toggle_grid_mode_requested.emit)
         self._menu.addAction(self._act_grid)
 
+        self._act_grid_vis = QAction("Show Grid Overlay", self._menu)
+        self._act_grid_vis.setCheckable(True)
+        self._act_grid_vis.setChecked(False)
+        self._act_grid_vis.toggled.connect(self.toggle_grid_visibility_requested.emit)
+        self._menu.addAction(self._act_grid_vis)
+
         self._act_circle = QAction("Show Circle", self._menu)
         self._act_circle.setCheckable(True)
-        self._act_circle.setChecked(True)
+        self._act_circle.setChecked(False)
         self._act_circle.toggled.connect(self.toggle_circle_requested.emit)
         self._menu.addAction(self._act_circle)
 
@@ -108,6 +115,11 @@ class Eye68TrayIcon(QObject):
         self._act_grid.blockSignals(True)
         self._act_grid.setChecked(bool(enabled))
         self._act_grid.blockSignals(False)
+
+    def set_grid_visibility_checked(self, visible: bool) -> None:
+        self._act_grid_vis.blockSignals(True)
+        self._act_grid_vis.setChecked(bool(visible))
+        self._act_grid_vis.blockSignals(False)
 
     def set_circle_checked(self, visible: bool) -> None:
         self._act_circle.blockSignals(True)

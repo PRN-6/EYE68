@@ -224,7 +224,7 @@ class InteractionSettings:
 
     hand_model_path: str = ""
     enable_discovery_ring: bool = True
-    show_circle: bool = True
+    show_circle: bool = False
     ring_appear_delay_ms: float = 160.0
     ring_radius_px: int = 140
     max_detected_elements: int = 60
@@ -293,11 +293,13 @@ class DashboardSettings:
 
 @dataclass
 class GridSettings:
-    """Optional screen grid targeting mode (highest circle-overlap cell wins)."""
+    """Screen grid targeting mode (defaults to invisible grid + hidden circle)."""
 
-    enabled: bool = False  # Toggleable in dashboard Controls, Settings, and system tray.
+    enabled: bool = True  # Toggleable in dashboard Controls, Settings, and system tray.
     rows: int = 4
     cols: int = 4
+    show_grid_overlay: bool = False
+    show_grid_overlay: bool = False
     show_grid_lines: bool = True
     show_cell_labels: bool = True
     grid_line_opacity: float = 0.24

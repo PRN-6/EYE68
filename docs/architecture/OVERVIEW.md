@@ -41,7 +41,7 @@ flowchart LR
 | `main.py` | Main (Qt) | Enables Per-Monitor V2 DPI awareness before `QApplication`, parses `--minimized`/`--self-test`/`--self-test-out`, sets up rotating logging, enforces single instance, coordinates pipeline, hand tracker, UIA detector, overlays (cursor, discovery ring, grid), tray, hotkey, and dashboard. |
 | `config/paths.py` | Shared | Resolves read-only bundled assets (`face_landmarker.task`, `hand_landmarker.task`, `mobileone_s0_gaze.onnx`, icons, notices, `LICENSE`) across source, Nuitka (`__compiled__`), and PyInstaller (`sys._MEIPASS`), plus writable `%LOCALAPPDATA%\EYE68`. |
 | `config/settings.py` | Shared | `APP_VERSION` (`0.1.0`), typed dataclasses (`Camera`, `Tracking`, `Filter`, `Interaction`, `Grid`, `Calibration`, `Overlay`, `Dashboard`, `Desktop`), dynamic model path resolution, and DPI-aware `ScreenInfo`. |
-| `desktop/` | Main (Qt) | `single_instance.py` (mutex + IPC wake), `tray.py` (menu incl. `4×4 Grid Mode` and `Enable Click Actions`), `hotkey.py` (`RegisterHotKey` kill-switch), `startup.py` (opt-in HKCU auto-start). |
+| `desktop/` | Main (Qt) | `single_instance.py` (mutex + IPC wake), `tray.py` (menu incl. `4×4 Grid Mode`, `Show Grid Overlay`, `Show Circle`, and `Enable Click Actions`), `hotkey.py` (`RegisterHotKey` kill-switch), `startup.py` (opt-in HKCU auto-start). |
 | `camera/capture.py` | Capture thread | Auto-detects webcams, prefers MSMF on Windows, overwrites a single-slot mailbox with the newest frame, tracks actual camera FPS, handles reconnect backoff. |
 | `tracking/face_tracker.py` | Worker thread | Runs MediaPipe `FaceLandmarker` (`VIDEO` mode) and installs `_ensure_mediapipe_drawing_stub()` when `matplotlib` is excluded. |
 | `tracking/head_pose.py` | Worker thread | Screen-facing yaw/pitch/roll, normalized position, IOD scale, velocities; `cv2.solvePnP` fallback. |
@@ -49,14 +49,14 @@ flowchart LR
 | `tracking/gaze_estimator.py` | Worker thread | Pluggable `GazeBackend` ABC, registry, `IrisLandmarkGazeBackend` (15 features), and `MobileOneGazeHybridBackend` (19 features, Gaze360 ONNX via `CPUExecutionProvider`). `"auto"` resolves to hybrid when available. |
 | `tracking/pipeline.py` | Worker thread | Connects capture → tracking → regression → stabilizer; exposes `camera`, `snap_to_element()`, and `release_element_lock()`. |
 | `tracking/hand_tracker.py` | Hand thread | Shares `CameraCapture`, runs MediaPipe `HandLandmarker` (`num_hands=1`), downscales to max width `640`, throttles to `~15 Hz` when idle. |
-| `interaction/element_detector.py` | UIA thread | COM/UIA worker using single cross-process `FindAllBuildCache` per top-level window (up to 3 windows), optional `clip_rect` full-cell scanning, wrapper pruning, and reading-order numbering. |
-| `interaction/gesture_controller.py` | Hand thread | State machine for open-hand move gate, thumb-index pinch cycling (with post-pinch click guard), and one-finger single/double tap. |
+| `interaction/element_detector.py` | UIA thread | COM/UIA worker using single cross-process `FindAllBuildCache` per top-level window (up to 3 windows), strict center-in-cell ownership under `clip_rect`, wrapper pruning, and reading-order numbering. |
+| `interaction/gesture_controller.py` | Hand thread | State machine for open-hand move gate, thumb-index pinch cycling (with post-pinch click guard), and hold-debounced 1-finger click / 2-finger double-click (latched once per hold). |
 | `interaction/click_executor.py` | Main (Qt) | **Only** module permitted to dispatch Win32 `SendInput` left clicks; supports `enabled` flag and `dry_run` mode. |
 | `calibration/` | Main (Qt) | `regression.py` (`polynomial_deg2`, `ridge_gaze_only`, `ridge_linear`, `poly_ridge_pose`, `rbf_kernel_ridge`, drift correction, JSON-only), `calibrator.py` (9/16/25-pt calibration, saved `calibration_anchors`, 4-pt `DriftCalibrationSession`, MAD pruning, head-drift guidance, `CalibrationResultDialog` error heatmap), `accuracy_test.py`. |
 | `filters/one_euro.py` | Worker thread | `OneEuroFilter1D`, isotropic `OneEuroFilter2D` (single-pass per frame for accurate `dt` & velocity), and `GazeStabilizer` with **Zero-Shake Jump-and-Park**, `hold_ring_anchor()`, `snap_to_element()`, and optional open-hand / blink-to-move gating. |
 | `overlay/virtual_cursor.py` | Main (Qt) | Compact layered `#D4FF00` click-through cursor (`WS_EX_LAYERED \| WS_EX_TRANSPARENT \| WS_EX_TOPMOST \| WS_EX_TOOLWINDOW \| WS_EX_NOACTIVATE`) with 60 Hz smoothstep ease-in-out `tick_animation()`. |
-| `overlay/discovery_overlay.py` | Main (Qt) | Click-through outer discovery ring, scanning radar sweep, non-overlapping numbered element badges, pill label, and expanding click ripple. |
-| `overlay/grid_overlay.py` | Main (Qt) | Click-through fullscreen `R×C` grid overlay using calibration-anchored matching (`select_grid_cell_calibrated`) + `cv_mean_px`-scaled circle-overlap area, switch-margin hysteresis, enclosing circle, and live steering circle. |
+| `overlay/discovery_overlay.py` | Main (Qt) | Click-through outer discovery ring (`set_show_circle()`), scanning radar sweep, non-overlapping numbered element badges, cell-anchored pill label, and expanding click ripple. |
+| `overlay/grid_overlay.py` | Main (Qt) | Click-through fullscreen `R×C` grid overlay (enabled by default, `show_grid_overlay=False` invisible by default) using calibration-anchored matching (`select_grid_cell_calibrated`) + `cv_mean_px`-scaled circle-overlap area, switch-margin hysteresis, subtle fill, and optional enclosing/steering circles (`set_show_circle()`). |
 | `ui/dashboard.py` | Main (Qt) | Throttled live preview, telemetry (Cursor State, Discovery Ring, Hand Gesture), model comparison table, quick drift fix, Grid Mode toggle, and tuning/desktop/interaction settings. |
 
 ## Bundled Offline Models
@@ -97,5 +97,5 @@ Frames are passed **unflipped** into MediaPipe so anatomical left/right landmark
 ## OS Input Safety Isolation
 
 - Gaze tracking, overlays, dashboard, calibration, and desktop modules **never** call `SetCursorPos`, `mouse_event`, `SendInput`, `ShowCursor(False)`, `QCursor.setPos`, `pyautogui`, or `pynput`.
-- Only `interaction/click_executor.py` may dispatch `SendInput` left clicks — strictly opt-in via `InteractionSettings.enable_click_actions` (toggleable from dashboard and tray) on explicit one-finger tap gestures.
+- Only `interaction/click_executor.py` may dispatch `SendInput` left clicks — strictly opt-in via `InteractionSettings.enable_click_actions` (toggleable from dashboard and tray) on explicit hold-debounced 1-finger (click) or 2-finger (double-click) gestures.
 - Enforced automatically by `tests/test_overlay_and_safety.py`.

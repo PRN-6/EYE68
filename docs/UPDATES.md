@@ -7,6 +7,70 @@ A chronological, module-level tracker so contributors can quickly see **what was
 
 ---
 
+## Working Tree (Unreleased — Default Invisible Grid Snap, Hidden Circle & Free-Mode Dead-Zone)
+
+### Added
+
+| Path | What Was Added | Notes |
+| --- | --- | --- |
+| `config/settings.py` | `GridSettings.show_grid_overlay=False` | Keeps 4×4 grid targeting active while hiding grid lines, cell box, and labels until explicitly toggled ON. |
+| `desktop/tray.py` | Checkable **Show Grid Overlay** tray action (`toggle_grid_visibility_requested`, `set_grid_visibility_checked()`) | Lets users reveal/hide the grid overlay independently of Grid Snap. |
+| `main.py` | `_on_grid_visibility_toggled()` + `24 px` dead-zone & `140 ms` smooth glide in non-grid mode | Eliminates free-mode cursor micro-jitter and keeps tray/dashboard/overlay visibility states synced. |
+| `ui/dashboard.py` | **Grid: Visible / Hidden** button & **Show grid overlay** Settings checkbox | Exposes independent grid-overlay visibility controls. |
+| `tests/test_grid_mode.py` | `test_grid_visibility_toggle_hides_overlay_without_disabling_cells()` | Verifies targeting cells stay active when the overlay is hidden; suite now totals **`59 passed`**. |
+
+### Changed / Updated
+
+| Path | What Changed | Why |
+| --- | --- | --- |
+| `config/settings.py`, `desktop/tray.py` | Flipped defaults: `GridSettings.enabled` `False → True`, `InteractionSettings.show_circle` `True → False`, `GridSettings.show_grid_overlay=False`. | Launches out-of-the-box with clean, clutter-free **invisible 4×4 Grid Snap** (no distracting lines or dashed circle unless enabled). |
+| `overlay/grid_overlay.py` | Hides widget and skips `paintEvent()` whenever `not enabled or not show_grid_overlay` (while `cells` stay populated). | Ensures zero visual overlay overhead when running invisible Grid Snap. |
+| `ui/dashboard.py` | Renamed button `Grid` → `Grid Snap`; moved `Circle: Visible / Hidden` to row 3 (`colspan=2`). | Clarifies snapping vs overlay visibility controls in the dashboard. |
+| `tests/test_grid_mode.py` | Updated default assertions and `test_grid_overlay_win32_styles()` to pass `show_grid_overlay=True`. | Matches new invisible-by-default grid UX (`14` tests total in `test_grid_mode.py`). |
+
+---
+
+## Commit `d35edbb` — Hold-debounced 1-/2-finger click gestures, circle toggle & overlay polish (2026-12-19)
+
+### Added
+
+| Path | What Was Added | Notes |
+| --- | --- | --- |
+| `config/settings.py` | `InteractionSettings.show_circle=True`, `finger_click_hold_frames=5`, `finger_click_release_frames=3`, `GridSettings.max_elements_per_cell=80` | Adds circle outline visibility toggle, click-pose hold/release debounce, and higher per-cell element scan cap. |
+| `overlay/discovery_overlay.py`, `overlay/grid_overlay.py` | `set_show_circle(visible)` | Lets users hide the outer dashed discovery/grid circles while keeping element bounding boxes, numbered badges, and status pills visible. |
+| `desktop/tray.py` | Checkable **Show Circle** action (`toggle_circle_requested`, `set_circle_checked()`) | Toggles circle outlines straight from the system tray. |
+| `tests/test_grid_mode.py` | `test_show_circle_toggle_hides_circles_and_roundtrips()` | Total grid tests: `13` (`58 passed` overall). |
+
+### Changed / Updated
+
+| Path | What Changed | Why |
+| --- | --- | --- |
+| `interaction/gesture_controller.py` | Replaced delayed one-finger downward-tap timer with hold-debounced **1 finger (index only) = `SINGLE_CLICK` once per hold** and **2 fingers (index + middle only) = `DOUBLE_CLICK` once per hold** (`hold=5` frames, latched until neutral for `release=3` frames; `flush_timers()` is now a no-op; open-hand mid-transition guard blocks stray clicks). | Faster, far more deterministic click gestures with zero accidental repeats or double-click timer lag. |
+| `overlay/grid_overlay.py` | Lowered active-cell fill alpha (`42/26 → 24/14`). | Keeps underlying apps easier to read through the highlighted grid cell. |
+| `overlay/discovery_overlay.py` | Updated pill hint to `1-finger=click  2-finger=double`. | Matches the redesigned click gestures. |
+| `main.py`, `ui/dashboard.py` | Added **Circle: Visible / Hidden** button in Controls + Settings checkbox, synced tray/dashboard/overlays, and applied `max(max_detected_elements, max_elements_per_cell)` on Grid Mode scans. | Prevents dense grid cells from truncating at free-ring limits and gives instant circle visibility control. |
+| `tests/test_interaction.py` | Replaced `test_one_finger_single_and_double_click` with `test_one_finger_single_click_and_two_finger_double_click_fire_once()`. | Verifies latched 1-finger click and 2-finger double-click behavior. |
+
+---
+
+## Commit `60dd140` — Strict grid-cell ownership & discovery pill placement (2026-12-19)
+
+### Added
+
+| Path | What Was Added | Notes |
+| --- | --- | --- |
+| `tests/test_grid_mode.py` | `test_strict_grid_cell_ownership_excludes_neighbor_elements()` | Confirms neighboring cell controls never bleed into the active grid cell scan. |
+
+### Changed / Updated
+
+| Path | What Changed | Why |
+| --- | --- | --- |
+| `interaction/element_detector.py` | Switched `clip_rect` membership test from `_rects_intersect` to strict center-in-cell ownership (`cl <= ecx < cr and ct <= ecy < cb`). | Eliminates duplicate/neighboring items from adjacent grid cells. |
+| `overlay/discovery_overlay.py` | Added `clip_rect_phys` parameter; anchors the compact status pill snugly below the active grid cell (or ring). | Prevents the status pill from obscuring items inside tall cells. |
+| `main.py` | Added `_ring_clip_rect_phys`, `_ring_hold_anchor`, `_last_scanned_grid_cell_idx`, and `hold_anchor` argument to scan helpers. | Restricts Grid Mode scans strictly to the active cell and only re-pins when requested. |
+
+---
+
 ## Commit `e5b99b3` — Calibration-anchored gaze grid selection & cursor smoothing (2026-12-19)
 
 ### Added
@@ -105,8 +169,8 @@ A chronological, module-level tracker so contributors can quickly see **what was
 
 ## Latest Verification Snapshot (2026-12-19)
 
-- **Unit tests:** `.\.venv\Scripts\python.exe -m pytest -v` → **`56 passed in 10.05s`** across 8 test modules (including calibration-anchored grid selection, smoothstep glide, border hysteresis, hybrid MobileOne-S0, RBF KernelRidge & drift correction, batched UIA dedupe/badges, open-hand & post-pinch gesture guards, desktop integration, Win32 overlay styles, and `SendInput` isolation audit).
-- **Compiled build self-test (`dist/selftest.json`, pre-Phase-2 PyInstaller bundle):** `all_required_passed: true` (`EYE68-Setup-x64.exe` `145,368,449` bytes). *(Rebuild after `e5b99b3` so `hand_landmarker.task`, `mobileone_s0_gaze.onnx`, `uiautomation`, and Grid Mode are verified in the bundle.)*
+- **Unit tests:** `.\.venv\Scripts\python.exe -m pytest -v` → **`59 passed in 9.78s`** across 8 test modules (`test_grid_mode.py`: `14` tests, incl. invisible Grid Snap default, overlay visibility toggle, strict cell ownership, calibration-anchored matching, smoothstep glide, and Win32 styles).
+- **Compiled build self-test (`dist/selftest.json`, pre-Phase-2 PyInstaller bundle):** `all_required_passed: true` (`EYE68-Setup-x64.exe` `145,368,449` bytes). *(Rebuild after committing current working-tree edits so all 3 models, `uiautomation`, Grid Snap, and gesture updates are verified in the bundle.)*
 - **Live benchmark (`data/reports/benchmark_20261219_142106.json`, pre-MobileOne/Phase-2 baseline):**
   - `640×480` MSMF: `30.21` cam FPS, `29.99` proc FPS, `8.03 ms` inf mean (`9.80 ms` p95), `12.04 ms` latency mean (`16.45 ms` p95), `3.9%` norm. CPU, `388.8 MB` RSS.
   - `1280×720` MSMF: `30.22` cam FPS, `30.02` proc FPS, `9.14 ms` inf mean (`10.93 ms` p95), `14.60 ms` latency mean (`19.00 ms` p95), `8.8%` norm. CPU, `407.5 MB` RSS.

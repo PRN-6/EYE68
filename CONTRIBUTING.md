@@ -14,7 +14,7 @@ Every pull request that modifies code, models, configuration, packaging, depende
 ## OS Input Safety Isolation
 
 - Gaze tracking, overlays, dashboard, calibration, and desktop modules **must never** call `SetCursorPos`, `mouse_event`, `SendInput`, `ShowCursor(False)`, `QCursor.setPos`, `pyautogui`, or `pynput`.
-- Only `interaction/click_executor.py` may dispatch opt-in `SendInput` left clicks — strictly gated by `InteractionSettings.enable_click_actions` and explicit one-finger tap gestures (never gaze alone).
+- Only `interaction/click_executor.py` may dispatch opt-in `SendInput` left clicks — strictly gated by `InteractionSettings.enable_click_actions` and explicit hold-debounced 1-finger (click) or 2-finger (double-click) gestures (never gaze alone).
 - Enforced automatically by `tests/test_overlay_and_safety.py`.
 
 ## Development Setup
@@ -35,7 +35,7 @@ To include Nuitka/PyInstaller packaging tools, run `setup.bat --with-build`. See
    ```powershell
    .\.venv\Scripts\python.exe -m pytest -v
    ```
-   (Latest verified baseline: **`56 passed`**.)
+   (Latest verified baseline: **`59 passed`**.)
 5. If your change affects tracking latency, FPS, CPU, or RAM, run `benchmark.py` and include measured results.
 6. If your change affects packaging or native desktop integration, run `build.bat` (or `main.py --self-test --self-test-out selftest.json`).
 7. Update `CHANGELOG.md` and `docs/UPDATES.md`, then open a PR using `.github/PULL_REQUEST_TEMPLATE.md`.

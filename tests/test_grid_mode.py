@@ -324,8 +324,35 @@ def test_show_circle_toggle_hides_circles_and_roundtrips(tmp_path) -> None:
     path = tmp_path / "settings.json"
     s = AppSettings()
     s.interaction.show_circle = False
+    s.grid.show_grid_overlay = False
     s.save(path)
-    assert AppSettings.load(path).interaction.show_circle is False
+    loaded = AppSettings.load(path)
+    assert loaded.interaction.show_circle is False
+    assert loaded.grid.show_grid_overlay is False
+
+    # Fresh default settings start in invisible grid mode (grid ON, overlay & circle hidden).
+    fresh = AppSettings()
+    assert fresh.grid.enabled is True
+    assert fresh.grid.show_grid_overlay is False
+    assert fresh.interaction.show_circle is False
+
+
+def test_grid_visibility_toggle_hides_overlay_without_disabling_cells() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    screen = _sample_screen()
+    cfg = GridSettings(enabled=True, rows=4, cols=4, show_grid_overlay=False)
+    ov = GridOverlay(cfg, screen)
+    try:
+        assert len(ov.cells) == 16  # Grid targeting math still active!
+        ov.update_state(5, 0.72, circle_phys=(720.0, 405.0, 140.0), is_steering=True)
+        app.processEvents()
+        assert not ov.isVisible()  # Overlay stays completely invisible!
+    finally:
+        ov.hide_overlay()
+        ov.deleteLater()
+        app.processEvents()
 
 
 def test_grid_settings_roundtrip(tmp_path) -> None:
@@ -363,7 +390,7 @@ def test_grid_overlay_win32_styles() -> None:
 
     app = QApplication.instance() or QApplication([])
     screen = _sample_screen()
-    cfg = GridSettings(enabled=True, rows=4, cols=4)
+    cfg = GridSettings(enabled=True, rows=4, cols=4, show_grid_overlay=True)
     ov = GridOverlay(cfg, screen)
     try:
         ov.update_state(5, 0.72, circle_phys=(720.0, 405.0, 140.0), is_steering=True)

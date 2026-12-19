@@ -295,6 +295,7 @@ class DashboardWindow(QMainWindow):
     profile_selected = Signal(str)
     profile_deleted = Signal(str)
     grid_mode_toggled = Signal(bool)
+    grid_visibility_toggled = Signal(bool)
     circle_visibility_toggled = Signal(bool)
     monitor_changed = Signal(str)
     startup_toggled = Signal(bool)
@@ -448,15 +449,26 @@ class DashboardWindow(QMainWindow):
         ctrl_layout.addLayout(cond_row, 2, 2, 1, 2)
 
         self.btn_grid_mode = QPushButton(
-            f"{self.settings.grid.rows}×{self.settings.grid.cols} Grid: ON"
+            f"{self.settings.grid.rows}×{self.settings.grid.cols} Grid Snap: ON"
             if self.settings.grid.enabled
-            else f"{self.settings.grid.rows}×{self.settings.grid.cols} Grid: OFF"
+            else f"{self.settings.grid.rows}×{self.settings.grid.cols} Grid Snap: OFF"
         )
         self.btn_grid_mode.setCheckable(True)
         self.btn_grid_mode.setChecked(self.settings.grid.enabled)
-        self.btn_grid_mode.setToolTip("Divide screen into a grid and pick the cell with highest circle overlap area")
+        self.btn_grid_mode.setToolTip(
+            "Keep ON for zero-shake grid targeting! Use 'Grid: Hidden' next to it to make the grid invisible."
+        )
         self.btn_grid_mode.clicked.connect(self._on_grid_btn)
         ctrl_layout.addWidget(self.btn_grid_mode, 2, 0)
+
+        self.btn_show_grid = QPushButton(
+            "Grid: Visible" if self.settings.grid.show_grid_overlay else "Grid: Hidden"
+        )
+        self.btn_show_grid.setCheckable(True)
+        self.btn_show_grid.setChecked(self.settings.grid.show_grid_overlay)
+        self.btn_show_grid.setToolTip("Show or hide the grid overlay (lines, cell box, labels) while keeping grid targeting active")
+        self.btn_show_grid.clicked.connect(self._on_grid_vis_btn)
+        ctrl_layout.addWidget(self.btn_show_grid, 2, 1)
 
         self.btn_show_circle = QPushButton(
             "Circle: Visible" if self.settings.interaction.show_circle else "Circle: Hidden"
@@ -465,7 +477,7 @@ class DashboardWindow(QMainWindow):
         self.btn_show_circle.setChecked(self.settings.interaction.show_circle)
         self.btn_show_circle.setToolTip("Show or hide the outer dashed discovery/grid circle while keeping element boxes and numbers")
         self.btn_show_circle.clicked.connect(self._on_circle_btn)
-        ctrl_layout.addWidget(self.btn_show_circle, 2, 1)
+        ctrl_layout.addWidget(self.btn_show_circle, 3, 0, 1, 2)
         left_col.addWidget(ctrl_group)
 
         # RIGHT: Tabs for Telemetry & Settings.
@@ -632,6 +644,8 @@ class DashboardWindow(QMainWindow):
         gf = QFormLayout(grid_group)
         self.chk_grid_enabled = QCheckBox("Enable screen grid targeting")
         self.chk_grid_enabled.setChecked(self.settings.grid.enabled)
+        self.chk_grid_visible = QCheckBox("Show grid overlay (uncheck to make grid invisible)")
+        self.chk_grid_visible.setChecked(self.settings.grid.show_grid_overlay)
         self.cmb_grid_dims = QComboBox()
         self.cmb_grid_dims.addItem("3×3 (large cells)", (3, 3))
         self.cmb_grid_dims.addItem("4×4 (balanced)", (4, 4))
@@ -655,7 +669,7 @@ class DashboardWindow(QMainWindow):
         self.spn_grid_glide.setRange(120, 1000)
         self.spn_grid_glide.setSingleStep(20)
         self.spn_grid_glide.setValue(int(self.settings.grid.cursor_glide_ms))
-        for w in (self.chk_grid_enabled, self.chk_grid_lines, self.chk_grid_labels, self.chk_grid_full_scan, self.chk_grid_cal_match):
+        for w in (self.chk_grid_enabled, self.chk_grid_visible, self.chk_grid_lines, self.chk_grid_labels, self.chk_grid_full_scan, self.chk_grid_cal_match):
             w.toggled.connect(self._on_tuning_changed)
         self.cmb_grid_dims.currentIndexChanged.connect(self._on_tuning_changed)
         self.spn_grid_dwell.valueChanged.connect(self._on_tuning_changed)
@@ -664,6 +678,7 @@ class DashboardWindow(QMainWindow):
         gf.addRow("Cell hold delay (ms):", self.spn_grid_dwell)
         gf.addRow("Cursor glide time (ms):", self.spn_grid_glide)
         gf.addRow("", self.chk_grid_enabled)
+        gf.addRow("", self.chk_grid_visible)
         gf.addRow("", self.chk_grid_lines)
         gf.addRow("", self.chk_grid_labels)
         gf.addRow("", self.chk_grid_full_scan)
@@ -995,6 +1010,8 @@ class DashboardWindow(QMainWindow):
         self.settings.interaction.enable_click_actions = self.chk_click_actions.isChecked()
 
         self.settings.grid.enabled = self.chk_grid_enabled.isChecked()
+        self.settings.grid.show_grid_overlay = self.chk_grid_visible.isChecked()
+        self.set_grid_visibility_ui(self.settings.grid.show_grid_overlay)
         dims = self.cmb_grid_dims.currentData()
         if isinstance(dims, tuple) and len(dims) == 2:
             self.settings.grid.rows, self.settings.grid.cols = int(dims[0]), int(dims[1])
@@ -1060,12 +1077,27 @@ class DashboardWindow(QMainWindow):
         self.btn_grid_mode.blockSignals(True)
         self.btn_grid_mode.setChecked(bool(enabled))
         self.btn_grid_mode.setText(
-            f"{self.settings.grid.rows}×{self.settings.grid.cols} Grid: {'ON' if enabled else 'OFF'}"
+            f"{self.settings.grid.rows}×{self.settings.grid.cols} Grid Snap: {'ON' if enabled else 'OFF'}"
         )
         self.btn_grid_mode.blockSignals(False)
         self.chk_grid_enabled.blockSignals(True)
         self.chk_grid_enabled.setChecked(bool(enabled))
         self.chk_grid_enabled.blockSignals(False)
+
+    def _on_grid_vis_btn(self, checked: bool) -> None:
+        self.settings.grid.show_grid_overlay = bool(checked)
+        self.set_grid_visibility_ui(bool(checked))
+        self.grid_visibility_toggled.emit(bool(checked))
+        self.settings_changed.emit()
+
+    def set_grid_visibility_ui(self, visible: bool) -> None:
+        self.btn_show_grid.blockSignals(True)
+        self.btn_show_grid.setChecked(bool(visible))
+        self.btn_show_grid.setText("Grid: Visible" if visible else "Grid: Hidden")
+        self.btn_show_grid.blockSignals(False)
+        self.chk_grid_visible.blockSignals(True)
+        self.chk_grid_visible.setChecked(bool(visible))
+        self.chk_grid_visible.blockSignals(False)
 
     def _on_circle_btn(self, checked: bool) -> None:
         self.settings.interaction.show_circle = bool(checked)
