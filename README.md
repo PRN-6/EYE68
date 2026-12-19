@@ -12,6 +12,23 @@
 
 ---
 
+## Screenshots
+
+### Desktop Dashboard & Telemetry
+![EYE68 Desktop Dashboard](docs/images/dashboard-telemetry.png)
+
+### Live Element Discovery & Numbered Selection
+| `4×4` Grid Cell Element Numbering (`R1C4`) | Discovery Ring & Highlighted Target |
+| :---: | :---: |
+| ![EYE68 Grid Element Discovery](docs/images/grid-element-discovery.png) | ![EYE68 Discovery Ring Selection](docs/images/discovery-ring-selection.png) |
+
+### Documentation Website & Interactive `4×4` Optical Bench
+| Landing Plate (`prn-6.github.io/EYE68`) | Interactive `4×4` Invisible Grid Simulator |
+| :---: | :---: |
+| ![EYE68 Website Hero](docs/images/website-hero.png) | ![EYE68 Interactive 4x4 Optical Bench](docs/images/website-optical-bench.png) |
+
+---
+
 ## Key Features
 
 - **Hybrid neural + landmark gaze tracking** (`tracking/`) — combines **MobileOne-S0 Gaze360 ONNX** (`mobileone_hybrid_v1`, 19 features on `CPUExecutionProvider`) with MediaPipe `FaceLandmarker` (478 landmarks + `eyeLook*` blendshapes + 4×4 transform matrix), bounded Timm & Barth sub-pixel pupil refinement, EAR + blendshape blink hysteresis, and automatic fallback to `iris_landmark_v1` (15 features).
