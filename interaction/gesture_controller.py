@@ -25,6 +25,7 @@ class GestureEvent:
     pinch_ratio: float
     index_extended_only: bool
     debug_state: str
+    move_cursor_active: bool = False
 
 
 def _dist2d(a: np.ndarray, b: np.ndarray) -> float:
@@ -53,8 +54,15 @@ class GestureRecognizer:
         self._tap_armed = True
         self._pending_single_ts: float | None = None
         self._last_click_ts = -10.0
+        self._move_active = False
+        self._move_on_streak = 0
+        self._move_off_streak = 0
         self.last_pinch_ratio: float = 1.0
         self.last_state_label: str = "No hand"
+
+    @property
+    def move_cursor_active(self) -> bool:
+        return self._move_active
 
     def reset(self) -> None:
         self._pinch_closed = False
@@ -64,6 +72,9 @@ class GestureRecognizer:
         self._tap_baseline_y = None
         self._tap_armed = True
         self._pending_single_ts = None
+        self._move_active = False
+        self._move_on_streak = 0
+        self._move_off_streak = 0
 
     def flush_timers(self, now_ts: float) -> GestureEvent | None:
         """Emit pending single-click once the double-click window elapses."""
@@ -85,13 +96,27 @@ class GestureRecognizer:
             return pending
 
         if landmarks_norm is None or landmarks_norm.shape[0] < 21:
+            self._pinch_closed = False
             self._pinch_close_streak = 0
             self._prev_tip_rel_y = None
             self._prev_ts = None
             self._tap_baseline_y = None
             self._tap_armed = True
+            self._move_on_streak = 0
+            if self._move_active:
+                self._move_off_streak += 1
+                if self._move_off_streak >= max(1, int(getattr(self.settings, "open_hand_release_frames", 2))):
+                    self._move_active = False
+                    self._move_off_streak = 0
             self.last_state_label = "No hand"
-            return GestureEvent(GestureEventType.NONE, ts, 1.0, False, "No hand")
+            return GestureEvent(
+                GestureEventType.NONE,
+                ts,
+                1.0,
+                False,
+                "No hand",
+                move_cursor_active=self._move_active,
+            )
 
         wrist = landmarks_norm[0]
         middle_mcp = landmarks_norm[9]
@@ -107,13 +132,54 @@ class GestureRecognizer:
         rng_ext = _is_finger_extended(landmarks_norm, 16, 14)
         pnk_ext = _is_finger_extended(landmarks_norm, 20, 18)
         curled_others = sum(1 for e in (mid_ext, rng_ext, pnk_ext) if not e)
+
+        # --- Gesture 0: Full Open Hand (all 4 fingers extended, thumb separated) -> UNLOCK & MOVE ---
+        # Closing into a fist or lowering the hand locks the cursor immediately at 0 px shake.
+        open_hand_pose = bool(
+            idx_ext
+            and mid_ext
+            and rng_ext
+            and pnk_ext
+            and pinch_ratio >= float(self.settings.pinch_open_ratio)
+        )
+        if open_hand_pose:
+            self._move_on_streak += 1
+            self._move_off_streak = 0
+            if self._move_on_streak >= max(1, int(getattr(self.settings, "open_hand_hold_frames", 2))):
+                self._move_active = True
+        else:
+            self._move_on_streak = 0
+            if self._move_active:
+                self._move_off_streak += 1
+                if self._move_off_streak >= max(1, int(getattr(self.settings, "open_hand_release_frames", 2))):
+                    self._move_active = False
+                    self._move_off_streak = 0
+
+        if self._move_active:
+            # While steering with an open palm, block pinch-cycling and click taps cleanly.
+            self._pinch_closed = False
+            self._pinch_close_streak = 0
+            self._pending_single_ts = None
+            self._prev_tip_rel_y = None
+            self._prev_ts = None
+            self._tap_baseline_y = None
+            self.last_state_label = "OPEN HAND → MOVE (EYE)"
+            return GestureEvent(
+                GestureEventType.NONE,
+                ts,
+                pinch_ratio,
+                False,
+                self.last_state_label,
+                move_cursor_active=True,
+            )
+
         one_finger_pose = bool(
             idx_ext
             and curled_others >= 2
             and pinch_ratio >= float(self.settings.one_finger_min_pinch_ratio)
         )
 
-        # --- Gesture 1: Thumb + Index pinch touch -> CYCLE_NEXT ---
+        # --- Gesture 1: Thumb + Index pinch touch -> CYCLE_NEXT (tap or hold to step) ---
         if not self._pinch_closed:
             if pinch_ratio <= float(self.settings.pinch_close_ratio):
                 self._pinch_close_streak += 1
@@ -132,10 +198,15 @@ class GestureRecognizer:
         else:
             if pinch_ratio >= float(self.settings.pinch_open_ratio):
                 self._pinch_closed = False
+                self._last_pinch_ts = ts  # Start click-guard window from pinch release too.
+
+        # Guard against accidental downward flick right after pinching/releasing thumb + index.
+        click_guard_ms = float(getattr(self.settings, "post_pinch_click_guard_ms", 550.0))
+        in_pinch_guard = (ts - self._last_pinch_ts) * 1000.0 < click_guard_ms
 
         # --- Gesture 2: One-finger downward tap -> SINGLE_CLICK / DOUBLE_CLICK ---
         tip_rel_y = float(index_tip[1] - wrist[1]) / hand_scale
-        if one_finger_pose and not self._pinch_closed:
+        if one_finger_pose and not self._pinch_closed and not in_pinch_guard:
             if self._tap_baseline_y is None:
                 self._tap_baseline_y = tip_rel_y
             else:

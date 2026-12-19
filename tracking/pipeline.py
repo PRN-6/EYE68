@@ -125,6 +125,11 @@ class TrackingPipeline:
         with self._lock:
             self._stabilizer.release_element_lock()
 
+    def set_move_gesture_active(self, active: bool, timestamp: float | None = None) -> None:
+        ts = time.perf_counter() if timestamp is None else float(timestamp)
+        with self._lock:
+            self._stabilizer.set_gaze_move_active(active, ts)
+
     @property
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()

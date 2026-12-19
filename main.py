@@ -52,6 +52,7 @@ from interaction.click_executor import ClickExecutor
 from interaction.element_detector import DetectedElement, ElementDetector
 from interaction.gesture_controller import GestureEventType
 from overlay.discovery_overlay import DiscoveryRingOverlay
+from overlay.grid_overlay import GridCell, GridOverlay, select_best_grid_cell
 from overlay.virtual_cursor import VirtualCursorOverlay, get_win32_ex_style
 from tracking.face_tracker import FaceTracker
 from tracking.hand_tracker import HandTrackerWorker
@@ -256,9 +257,11 @@ class Eye68Controller(QObject):
         self.click_executor = ClickExecutor(enabled=self.settings.interaction.enable_click_actions)
         self.overlay = VirtualCursorOverlay(self.settings.overlay, self.screen_info)
         self.discovery_overlay = DiscoveryRingOverlay(self.screen_info, self.settings.overlay.color_hex)
+        self.grid_overlay = GridOverlay(self.settings.grid, self.screen_info, self.settings.overlay.color_hex)
         self.dashboard = DashboardWindow(self.settings, self.screen_info)
         self.tray = Eye68TrayIcon(self)
         self.tray.set_click_actions_checked(self.settings.interaction.enable_click_actions)
+        self.tray.set_grid_mode_checked(self.settings.grid.enabled)
         self.hotkey = GlobalHotkeyManager(self._on_emergency_hotkey)
 
         # Discovery ring & element selection state (updated strictly on UI thread).
@@ -268,10 +271,20 @@ class Eye68Controller(QObject):
         self._pending_scan: tuple[int, list[DetectedElement]] | None = None
         self._ring_active: bool = False
         self._ring_center_phys: tuple[float, float] = (0.0, 0.0)
+        self._ring_radius_phys: float = float(self.settings.interaction.ring_radius_px)
         self._ring_scanning: bool = False
         self._ring_pinned_until_ts: float = 0.0
         self._detected_elements: list[DetectedElement] = []
         self._selected_element_idx: int = -1
+        self._active_grid_cell: GridCell | None = None
+        self._active_grid_frac: float = 0.0
+        self._last_grid_sig: tuple[bool, int, int, bool] = (
+            bool(self.settings.grid.enabled),
+            int(self.settings.grid.rows),
+            int(self.settings.grid.cols),
+            bool(self.settings.grid.scan_full_cell),
+        )
+        self._last_grid_render_key: tuple[Any, ...] | None = None
         self._cursor_phys: tuple[float, float] = (
             self.screen_info.physical_width * 0.5,
             self.screen_info.physical_height * 0.5,
@@ -339,6 +352,10 @@ class Eye68Controller(QObject):
         self.pipeline.set_screen(self.screen_info)
         self.overlay.update_settings(self.settings.overlay, self.screen_info)
         self.discovery_overlay.set_screen(self.screen_info)
+        self.grid_overlay.update_config(self.settings.grid, self.screen_info)
+        self._active_grid_cell = None
+        self._active_grid_frac = 0.0
+        self._last_grid_render_key = None
         self.dashboard.set_screen_info(self.screen_info)
 
     def _on_monitor_changed(self, monitor_name: str) -> None:
@@ -357,6 +374,7 @@ class Eye68Controller(QObject):
         self.dashboard.drift_fix_requested.connect(self.start_drift_fix)
         self.dashboard.accuracy_test_requested.connect(self.start_accuracy_test)
         self.dashboard.overlay_toggled.connect(self._on_overlay_toggled)
+        self.dashboard.grid_mode_toggled.connect(self._on_grid_mode_toggled)
         self.dashboard.camera_changed.connect(self._on_camera_changed)
         self.dashboard.gaze_backend_changed.connect(self._on_gaze_backend_changed)
         self.dashboard.profile_selected.connect(self._on_profile_selected)
@@ -377,6 +395,7 @@ class Eye68Controller(QObject):
         self.tray.calibrate_requested.connect(self._tray_calibrate)
         self.tray.settings_requested.connect(self.dashboard.show_settings_tab)
         self.tray.toggle_overlay_requested.connect(self._tray_toggle_overlay)
+        self.tray.toggle_grid_mode_requested.connect(self._on_grid_mode_toggled)
         self.tray.toggle_click_actions_requested.connect(self._tray_toggle_clicks)
         self.tray.exit_requested.connect(self.exit_app)
 
@@ -440,16 +459,46 @@ class Eye68Controller(QObject):
         self.dashboard.set_click_actions_checkbox(bool(enabled))
         self.settings.save()
 
+    def _on_grid_mode_toggled(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        self.settings.grid.enabled = flag
+        self.dashboard.set_grid_mode_ui(flag)
+        self.tray.set_grid_mode_checked(flag)
+        self.grid_overlay.update_config(self.settings.grid, self.screen_info)
+        self._active_grid_cell = None
+        self._active_grid_frac = 0.0
+        self._last_grid_render_key = None
+        self._last_grid_sig = (
+            flag,
+            int(self.settings.grid.rows),
+            int(self.settings.grid.cols),
+            bool(self.settings.grid.scan_full_cell),
+        )
+        self._clear_discovery_ring()
+        if flag and self.pipeline.is_running and self._cal_window is None and self._acc_window is None:
+            self.grid_overlay.update_state(-1, 0.0, circle_phys=None, is_steering=False)
+        else:
+            self.grid_overlay.hide_overlay()
+        self.settings.save()
+
     def _clear_discovery_ring(self) -> None:
         self._ring_active = False
         self._ring_scanning = False
         self._detected_elements = []
         self._selected_element_idx = -1
         self._active_scan_id = 0
+        self._ring_radius_phys = float(self.settings.interaction.ring_radius_px)
         self.pipeline.release_ring_hold()
         self.discovery_overlay.clear()
 
-    def _trigger_discovery_scan(self, center_x: float, center_y: float) -> None:
+    def _trigger_discovery_scan(
+        self,
+        center_x: float,
+        center_y: float,
+        *,
+        radius_override: float | None = None,
+        clip_rect: tuple[int, int, int, int] | None = None,
+    ) -> None:
         if not self.settings.interaction.enable_discovery_ring:
             return
         self._scan_seq += 1
@@ -458,6 +507,11 @@ class Eye68Controller(QObject):
         self._ring_active = True
         self._ring_scanning = True
         self._ring_center_phys = (float(center_x), float(center_y))
+        self._ring_radius_phys = (
+            float(radius_override)
+            if radius_override is not None
+            else float(self.settings.interaction.ring_radius_px)
+        )
         self._ring_pinned_until_ts = time.perf_counter() + 0.55
         self._detected_elements = []
         self._selected_element_idx = -1
@@ -465,7 +519,7 @@ class Eye68Controller(QObject):
         self.pipeline.hold_ring_anchor(
             center_x,
             center_y,
-            float(self.settings.interaction.ring_radius_px),
+            self._ring_radius_phys,
             time.perf_counter(),
         )
 
@@ -475,7 +529,7 @@ class Eye68Controller(QObject):
 
         self.discovery_overlay.update_state(
             center_phys=self._ring_center_phys,
-            radius_phys=float(self.settings.interaction.ring_radius_px),
+            radius_phys=self._ring_radius_phys,
             elements=[],
             selected_index=-1,
             scanning=True,
@@ -484,18 +538,33 @@ class Eye68Controller(QObject):
             request_id=scan_id,
             center_x=center_x,
             center_y=center_y,
-            radius_px=float(self.settings.interaction.ring_radius_px),
+            radius_px=self._ring_radius_phys,
             max_elements=int(self.settings.interaction.max_detected_elements),
             callback=_on_done,
+            clip_rect=clip_rect,
         )
+
+    def _trigger_scan_for_current_mode(self, fallback_x: float, fallback_y: float) -> None:
+        if self.settings.grid.enabled and self._active_grid_cell is not None:
+            cell = self._active_grid_cell
+            cx, cy = cell.center_phys
+            clip = cell.rect_tuple if self.settings.grid.scan_full_cell else None
+            self._trigger_discovery_scan(
+                cx,
+                cy,
+                radius_override=cell.enclosing_radius_phys,
+                clip_rect=clip,
+            )
+            return
+        self._trigger_discovery_scan(fallback_x, fallback_y)
 
     def _handle_pinch_cycle(self, now_ts: float) -> None:
         if not self._ring_active:
-            self._trigger_discovery_scan(self._cursor_phys[0], self._cursor_phys[1])
+            self._trigger_scan_for_current_mode(self._cursor_phys[0], self._cursor_phys[1])
             return
         if not self._detected_elements:
             if not self._ring_scanning:
-                self._trigger_discovery_scan(self._ring_center_phys[0], self._ring_center_phys[1])
+                self._trigger_scan_for_current_mode(self._ring_center_phys[0], self._ring_center_phys[1])
             return
         self._selected_element_idx = (self._selected_element_idx + 1) % len(self._detected_elements)
         elem = self._detected_elements[self._selected_element_idx]
@@ -505,7 +574,7 @@ class Eye68Controller(QObject):
         self.overlay.update_cursor_physical(ex, ey, fade_opacity=1.0, is_frozen=False)
         self.discovery_overlay.update_state(
             center_phys=self._ring_center_phys,
-            radius_phys=float(self.settings.interaction.ring_radius_px),
+            radius_phys=self._ring_radius_phys,
             elements=self._detected_elements,
             selected_index=self._selected_element_idx,
             scanning=False,
@@ -556,8 +625,14 @@ class Eye68Controller(QObject):
             )
             return
         self._last_frame_id = -1
+        self._active_grid_cell = None
+        self._active_grid_frac = 0.0
+        self._last_grid_render_key = None
         self._clear_discovery_ring()
         self.pipeline.start()
+        if self.settings.grid.enabled:
+            self.grid_overlay.update_config(self.settings.grid, self.screen_info)
+            self.grid_overlay.update_state(-1, 0.0, circle_phys=None, is_steering=False)
         if self.settings.interaction.enable_hand_gestures:
             self.hand_tracker.start()
         self.element_detector.start()
@@ -568,7 +643,12 @@ class Eye68Controller(QObject):
     def stop_tracking(self, status_label: str = "STOPPED") -> None:
         self._poll_timer.stop()
         self.hand_tracker.stop()
+        self.pipeline.set_move_gesture_active(False, time.perf_counter())
         self._clear_discovery_ring()
+        self._active_grid_cell = None
+        self._active_grid_frac = 0.0
+        self._last_grid_render_key = None
+        self.grid_overlay.hide_overlay()
         self.pipeline.stop()
         self.overlay.hide()
         self.dashboard.set_running_state(False, status_label)
@@ -589,6 +669,7 @@ class Eye68Controller(QObject):
                 return
         self.settings.calibration.grid_points = grid_points
         self.overlay.hide()
+        self.grid_overlay.hide_overlay()
         self._clear_discovery_ring()
 
         session = CalibrationSession(
@@ -635,6 +716,7 @@ class Eye68Controller(QObject):
             if not self.pipeline.is_running:
                 return
         self.overlay.hide()
+        self.grid_overlay.hide_overlay()
         self._clear_discovery_ring()
         session = DriftCalibrationSession(
             profile=prof,
@@ -731,6 +813,7 @@ class Eye68Controller(QObject):
             )
             return
         self.overlay.hide()
+        self.grid_overlay.hide_overlay()
         session = AccuracyTestSession(
             screen=self.screen_info,
             model_name=prof.model.model_name,
@@ -802,6 +885,26 @@ class Eye68Controller(QObject):
         self.overlay.update_settings(self.settings.overlay, self.screen_info)
         self.click_executor.enabled = bool(self.settings.interaction.enable_click_actions)
         self.tray.set_click_actions_checked(bool(self.settings.interaction.enable_click_actions))
+        grid_sig = (
+            bool(self.settings.grid.enabled),
+            int(self.settings.grid.rows),
+            int(self.settings.grid.cols),
+            bool(self.settings.grid.scan_full_cell),
+        )
+        grid_changed = grid_sig != self._last_grid_sig
+        self._last_grid_sig = grid_sig
+        self.tray.set_grid_mode_checked(bool(self.settings.grid.enabled))
+        self.grid_overlay.update_config(self.settings.grid, self.screen_info)
+        if grid_changed:
+            self._active_grid_cell = None
+            self._active_grid_frac = 0.0
+            self._last_grid_render_key = None
+            self._clear_discovery_ring()
+        if not self.settings.grid.enabled:
+            self.grid_overlay.hide_overlay()
+        elif self.pipeline.is_running and self._cal_window is None and self._acc_window is None:
+            idx = self._active_grid_cell.index if self._active_grid_cell is not None else -1
+            self.grid_overlay.update_state(idx, self._active_grid_frac, circle_phys=None, is_steering=False)
         if not self.settings.interaction.enable_discovery_ring:
             self._clear_discovery_ring()
         if self.pipeline.is_running:
@@ -843,22 +946,41 @@ class Eye68Controller(QObject):
                 self.pipeline.hold_ring_anchor(
                     self._ring_center_phys[0],
                     self._ring_center_phys[1],
-                    float(self.settings.interaction.ring_radius_px),
+                    self._ring_radius_phys,
                     now_ui,
                 )
                 self._ring_pinned_until_ts = now_ui + 0.55
                 self._cursor_phys = self._ring_center_phys
                 self.discovery_overlay.update_state(
                     center_phys=self._ring_center_phys,
-                    radius_phys=float(self.settings.interaction.ring_radius_px),
+                    radius_phys=self._ring_radius_phys,
                     elements=self._detected_elements,
                     selected_index=-1,
                     scanning=False,
                 )
 
-        # Drain hand gesture events (pinch cycle + one-finger click / double-click).
+        # Sync open-hand move gesture -> unlocks eye movement (fist / lowered = locked dead-still!).
         hand_snap = self.hand_tracker.get_latest_snapshot()
-        if self._cal_window is None and self._acc_window is None and self.settings.interaction.enable_hand_gestures:
+        hand_steering = bool(
+            self.settings.filter.open_hand_move_enabled
+            and self.settings.interaction.enable_hand_gestures
+            and hand_snap is not None
+            and hand_snap.move_cursor_active
+        )
+        if self._cal_window is None and self._acc_window is None:
+            self.pipeline.set_move_gesture_active(hand_steering, now_ui)
+            if hand_steering and self._ring_active:
+                self._clear_discovery_ring()
+        else:
+            self.pipeline.set_move_gesture_active(False, now_ui)
+
+        # Drain hand gesture events (pinch cycle + one-finger click / double-click).
+        if (
+            self._cal_window is None
+            and self._acc_window is None
+            and self.settings.interaction.enable_hand_gestures
+            and not hand_steering
+        ):
             for ev in self.hand_tracker.drain_events(now_ui):
                 if ev.event_type == GestureEventType.PINCH_CYCLE:
                     self._handle_pinch_cycle(now_ui)
@@ -866,21 +988,29 @@ class Eye68Controller(QObject):
                     self._handle_finger_click(double=False)
                 elif ev.event_type == GestureEventType.DOUBLE_CLICK:
                     self._handle_finger_click(double=True)
+        elif hand_steering:
+            # Discard any stale queued tap/pinch events while actively steering with open hand.
+            self.hand_tracker.drain_events(now_ui)
 
         snap = self.pipeline.get_latest_snapshot()
         if snap is None:
             return
 
         is_new_frame = snap.frame_id != self._last_frame_id
-        elem_text = "—"
+        cell_prefix = (
+            f"{self._active_grid_cell.label} • "
+            if self.settings.grid.enabled and self._active_grid_cell is not None
+            else ""
+        )
+        elem_text = f"{cell_prefix}—" if cell_prefix else "—"
         if self._ring_scanning:
-            elem_text = "Scanning…"
+            elem_text = f"{cell_prefix}Scanning…"
         elif self._ring_active:
             if 0 <= self._selected_element_idx < len(self._detected_elements):
                 el = self._detected_elements[self._selected_element_idx]
-                elem_text = f"{self._selected_element_idx + 1}/{len(self._detected_elements)}: {el.label}"
+                elem_text = f"{cell_prefix}{self._selected_element_idx + 1}/{len(self._detected_elements)}: {el.label}"
             else:
-                elem_text = f"{len(self._detected_elements)} detected (pinch to cycle)"
+                elem_text = f"{cell_prefix}{len(self._detected_elements)} detected (pinch to cycle)"
 
         if is_new_frame:
             self._last_frame_id = snap.frame_id
@@ -896,20 +1026,66 @@ class Eye68Controller(QObject):
 
         if self._cal_window is not None or self._acc_window is not None:
             self.overlay.hide()
+            self.grid_overlay.hide_overlay()
             self._clear_discovery_ring()
             return
 
         stab = snap.stabilized if is_new_frame else self.pipeline.tick_fade(now_ui)
-        if not stab.is_element_locked and not self._ring_active:
-            self._cursor_phys = (stab.x, stab.y)
+        grid_enabled = bool(self.settings.grid.enabled)
+        ring_r = float(self.settings.interaction.ring_radius_px)
+
+        if grid_enabled and self.grid_overlay.cells:
+            is_steering_grid = bool(stab.valid and (hand_steering or not stab.is_locked) and not self._ring_active)
+            if is_steering_grid:
+                cell, frac = select_best_grid_cell(self.grid_overlay.cells, stab.x, stab.y, ring_r)
+                self._active_grid_cell = cell
+                self._active_grid_frac = frac
+                render_key: tuple[Any, ...] = (
+                    cell.index,
+                    int(round(frac * 100)),
+                    True,
+                    int(round(stab.x)),
+                    int(round(stab.y)),
+                    int(round(ring_r)),
+                )
+                if render_key != self._last_grid_render_key:
+                    self._last_grid_render_key = render_key
+                    self.grid_overlay.update_state(
+                        cell.index,
+                        frac,
+                        circle_phys=(stab.x, stab.y, ring_r),
+                        is_steering=True,
+                    )
+                if not stab.is_element_locked:
+                    self._cursor_phys = cell.center_phys
+            else:
+                if self._active_grid_cell is None and stab.valid:
+                    cell, frac = select_best_grid_cell(self.grid_overlay.cells, stab.x, stab.y, ring_r)
+                    self._active_grid_cell = cell
+                    self._active_grid_frac = frac
+                idx = self._active_grid_cell.index if self._active_grid_cell is not None else -1
+                render_key = (idx, int(round(self._active_grid_frac * 100)), False)
+                if render_key != self._last_grid_render_key:
+                    self._last_grid_render_key = render_key
+                    self.grid_overlay.update_state(
+                        idx,
+                        self._active_grid_frac,
+                        circle_phys=None,
+                        is_steering=False,
+                    )
+                if self._active_grid_cell is not None and not stab.is_element_locked and not self._ring_active:
+                    self._cursor_phys = self._active_grid_cell.center_phys
+        else:
+            if not stab.is_element_locked and not self._ring_active:
+                self._cursor_phys = (stab.x, stab.y)
 
         # Manage discovery ring lifecycle automatically from fixation-lock state.
-        if not stab.valid or not self.settings.interaction.enable_discovery_ring:
+        if not stab.valid or not self.settings.interaction.enable_discovery_ring or hand_steering:
             if self._ring_active:
                 self._clear_discovery_ring()
         elif stab.is_locked and stab.locked_duration_ms >= float(self.settings.interaction.ring_appear_delay_ms):
             if not self._ring_active:
-                self._trigger_discovery_scan(stab.x, stab.y)
+                self._trigger_scan_for_current_mode(stab.x, stab.y)
             elif self._ring_scanning:
                 # Animate radar sweep while scan is running.
                 self.discovery_overlay.update()
@@ -920,9 +1096,13 @@ class Eye68Controller(QObject):
         if self.discovery_overlay.isVisible() and (now_ui - self.discovery_overlay._ripple_start_ts) <= 0.48:
             self.discovery_overlay.update()
 
+        if stab.is_element_locked or self._ring_active or (grid_enabled and self._active_grid_cell is not None):
+            draw_x, draw_y = self._cursor_phys
+        else:
+            draw_x, draw_y = stab.x, stab.y
         self.overlay.update_cursor_physical(
-            phys_x=self._cursor_phys[0] if (stab.is_element_locked or self._ring_active) else stab.x,
-            phys_y=self._cursor_phys[1] if (stab.is_element_locked or self._ring_active) else stab.y,
+            phys_x=draw_x,
+            phys_y=draw_y,
             fade_opacity=stab.opacity,
             is_frozen=stab.is_frozen,
         )
@@ -946,6 +1126,7 @@ class Eye68Controller(QObject):
         self.hand_tracker.stop()
         self.element_detector.stop()
         self.discovery_overlay.clear()
+        self.grid_overlay.hide_overlay()
         self.overlay.hide()
         self.pipeline.close()
         self.settings.save()

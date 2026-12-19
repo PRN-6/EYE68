@@ -228,9 +228,14 @@ class GazeStabilizer:
         self._locked_since_ts: float | None = None
         self._break_start_ts: float | None = None
 
-        # Blink-to-Move state: cursor NEVER moves on open-eye noise; moves only after a blink!
+        # Blink-to-Move state: cursor moves only after a blink.
         self._awaiting_post_blink: bool = False
         self._post_blink_buf: list[tuple[float, float]] = []
+
+        # Open-Hand Move state: cursor tracks eyes ONLY while full hand is open,
+        # and locks dead-still (0.00 px shake) when closed into a fist or lowered.
+        self._move_gesture_active: bool = False
+        self._move_recent_buf: deque[tuple[float, float]] = deque(maxlen=5)
 
         # Deterministic cubic ease-out glide state (zero wobble during transitions!).
         self._gliding: bool = False
@@ -271,7 +276,42 @@ class GazeStabilizer:
         self._break_start_ts = None
         self._awaiting_post_blink = False
         self._post_blink_buf.clear()
+        self._move_gesture_active = False
+        self._move_recent_buf.clear()
         self._gliding = False
+
+    def set_gaze_move_active(self, active: bool, timestamp: float) -> None:
+        """Gate eye-cursor movement behind the open-hand gesture."""
+        tf = float(timestamp)
+        new_active = bool(active)
+        if new_active == self._move_gesture_active:
+            return
+        self._move_gesture_active = new_active
+        if new_active:
+            # Entering 2-finger move: unlock & clear old element/ring hold immediately.
+            self._is_locked = False
+            self._is_element_locked = False
+            self._ring_hold_radius_px = 0.0
+            self._locked_since_ts = None
+            self._break_start_ts = None
+            self._gliding = False
+            self._move_recent_buf.clear()
+            self._filter.reset(self._last_output[0], self._last_output[1], tf)
+        else:
+            # Exiting 2-finger move: lock cleanly at median of final steering frames (0 px shake!).
+            if self._move_recent_buf:
+                xs = [p[0] for p in self._move_recent_buf]
+                ys = [p[1] for p in self._move_recent_buf]
+                parked = self.screen.clamp_physical(_median(xs), _median(ys))
+            else:
+                parked = self._last_output
+            self._move_recent_buf.clear()
+            self._anchor = parked
+            self._last_output = parked
+            self._gliding = False
+            self._is_locked = True
+            self._locked_since_ts = tf
+            self._break_start_ts = None
 
     def hold_ring_anchor(
         self,
@@ -519,7 +559,13 @@ class GazeStabilizer:
             # In Blink-to-Move mode, keep the existing anchor on brief dropouts so cursor doesn't jump.
             keep_existing = (
                 self._last_valid_ts is not None
-                and getattr(self.settings, "blink_to_move_enabled", False)
+                and (
+                    getattr(self.settings, "blink_to_move_enabled", False)
+                    or (
+                        getattr(self.settings, "open_hand_move_enabled", False)
+                        and not self._move_gesture_active
+                    )
+                )
             )
             anchor_pt = self._anchor if keep_existing else clamped_in
             self._filter.reset(anchor_pt[0], anchor_pt[1], tf)
@@ -532,7 +578,11 @@ class GazeStabilizer:
             self._was_lost = False
             self._was_blinking = False
             self._gliding = False
-            self._is_locked = bool(self.settings.fixation_lock_enabled or getattr(self.settings, "blink_to_move_enabled", False))
+            self._is_locked = bool(
+                self.settings.fixation_lock_enabled
+                or getattr(self.settings, "blink_to_move_enabled", False)
+                or (getattr(self.settings, "open_hand_move_enabled", False) and not self._move_gesture_active)
+            )
             self._is_element_locked = self._is_element_locked if keep_existing else False
             self._ring_hold_radius_px = self._ring_hold_radius_px if keep_existing else 0.0
             self._locked_since_ts = tf if self._is_locked else None
@@ -626,6 +676,64 @@ class GazeStabilizer:
         self._last_sample_ts = tf
         self._was_lost = False
         self._current_opacity = 1.0
+
+        # --- Open-Hand Move mode: follow eyes ONLY while full hand is open; else lock dead-still ---
+        if getattr(self.settings, "open_hand_move_enabled", False):
+            if self._move_gesture_active:
+                # Track eyes smoothly with responsive One Euro settings while user actively steers.
+                self._move_recent_buf.append(clamped_in)
+                # Keep steering responsive across full screen while damping high-frequency noise.
+                steer_min_c = max(1.1, self.settings.min_cutoff * 2.0)
+                steer_beta = max(0.010, self.settings.beta * 2.5)
+                sx, sy, sspeed, scut = self._filter.filter(
+                    cx,
+                    cy,
+                    tf,
+                    min_cutoff_override=steer_min_c,
+                    beta_override=steer_beta,
+                )
+                out = self.screen.clamp_physical(sx, sy)
+                self._last_output = out
+                self._anchor = out
+                self._is_locked = False
+                self._is_element_locked = False
+                self._locked_since_ts = None
+                return StabilizedGaze(
+                    x=out[0],
+                    y=out[1],
+                    raw_x=float(raw_x),
+                    raw_y=float(raw_y),
+                    opacity=1.0,
+                    valid=True,
+                    is_frozen=False,
+                    is_outlier=is_outlier,
+                    velocity_px_per_s=sspeed,
+                    effective_cutoff=scut,
+                    is_locked=False,
+                    is_element_locked=False,
+                    locked_duration_ms=0.0,
+                )
+
+            # 2 fingers NOT held up: ALWAYS hold exact anchor pixel (0.00 px shake forever!).
+            self._is_locked = True
+            if self._locked_since_ts is None:
+                self._locked_since_ts = tf
+            self._last_output = self._anchor
+            return StabilizedGaze(
+                x=self._anchor[0],
+                y=self._anchor[1],
+                raw_x=float(raw_x),
+                raw_y=float(raw_y),
+                opacity=1.0,
+                valid=True,
+                is_frozen=False,
+                is_outlier=False,
+                velocity_px_per_s=0.0,
+                effective_cutoff=eff_cutoff,
+                is_locked=True,
+                is_element_locked=self._is_element_locked,
+                locked_duration_ms=self._locked_ms(tf),
+            )
 
         # --- Blink-to-Move mode: cursor stays 100% locked until user blinks to jump ---
         if getattr(self.settings, "blink_to_move_enabled", False):

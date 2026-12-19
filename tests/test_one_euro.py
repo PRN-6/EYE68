@@ -51,6 +51,7 @@ def test_stabilizer_rejects_single_spike_but_accepts_confirmed_saccade() -> None
         outlier_velocity_px_per_s=5000.0,
         outlier_confirm_frames=2,
         outlier_confirm_radius_px=200.0,
+        open_hand_move_enabled=False,
         blink_to_move_enabled=False,
         fixation_lock_enabled=False,
     )
@@ -87,6 +88,7 @@ def test_stabilizer_blink_freeze_and_lost_fade_and_clamping() -> None:
         freeze_on_blink=True,
         lost_fade_delay_ms=100.0,
         lost_fade_duration_ms=200.0,
+        open_hand_move_enabled=False,
         blink_to_move_enabled=False,
         fixation_lock_enabled=False,
     )
@@ -117,11 +119,11 @@ def test_stabilizer_blink_freeze_and_lost_fade_and_clamping() -> None:
 def test_confidence_adaptive_smoothing_lowers_cutoff() -> None:
     screen = ScreenInfo.from_physical(1920, 1080, 1.0)
     s_high = GazeStabilizer(
-        FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8, blink_to_move_enabled=False, fixation_lock_enabled=False),
+        FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8, open_hand_move_enabled=False, blink_to_move_enabled=False, fixation_lock_enabled=False),
         screen,
     )
     s_low = GazeStabilizer(
-        FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8, blink_to_move_enabled=False, fixation_lock_enabled=False),
+        FilterSettings(min_cutoff=2.0, confidence_smoothing_strength=0.8, open_hand_move_enabled=False, blink_to_move_enabled=False, fixation_lock_enabled=False),
         screen,
     )
     s_high.update(900.0, 500.0, 1.0, 0.0)
@@ -134,6 +136,7 @@ def test_confidence_adaptive_smoothing_lowers_cutoff() -> None:
 def test_fixation_lock_eliminates_jitter_and_unlocks_on_gaze_shift() -> None:
     screen = ScreenInfo.from_physical(1920, 1080, 1.25)
     flt = FilterSettings(
+        open_hand_move_enabled=False,
         blink_to_move_enabled=False,
         fixation_lock_enabled=True,
         fixation_lock_radius_px=120.0,
@@ -189,6 +192,7 @@ def test_fixation_lock_eliminates_jitter_and_unlocks_on_gaze_shift() -> None:
 def test_ring_hold_prevents_post_scan_cursor_jump() -> None:
     screen = ScreenInfo.from_physical(1920, 1080, 1.25)
     flt = FilterSettings(
+        open_hand_move_enabled=False,
         blink_to_move_enabled=False,
         fixation_lock_enabled=True,
         fixation_lock_radius_px=120.0,
@@ -224,6 +228,7 @@ def test_ring_hold_prevents_post_scan_cursor_jump() -> None:
 def test_blink_to_move_stays_locked_and_jumps_only_on_blink() -> None:
     screen = ScreenInfo.from_physical(1920, 1080, 1.25)
     flt = FilterSettings(
+        open_hand_move_enabled=False,
         blink_to_move_enabled=True,
         blink_move_min_distance_px=80.0,
         blink_settle_frames=4,
@@ -269,3 +274,43 @@ def test_blink_to_move_stays_locked_and_jumps_only_on_blink() -> None:
         same = stab.update(1530.0, 815.0, 0.9, t)
         assert same.is_element_locked is True
         assert (same.x, same.y) == (1510.0, 805.0)
+
+
+def test_open_hand_move_gates_eye_tracking_and_locks_on_fist() -> None:
+    screen = ScreenInfo.from_physical(1920, 1080, 1.25)
+    flt = FilterSettings(open_hand_move_enabled=True, blink_to_move_enabled=False)
+    stab = GazeStabilizer(flt, screen)
+    t = 0.0
+    p0 = stab.update(400.0, 300.0, 0.9, t)
+    assert p0.is_locked is True
+
+    # Without open hand: looking elsewhere AND blinking MUST NOT move cursor at all!
+    for _ in range(15):
+        t += 0.033
+        out = stab.update(1600.0, 850.0, 0.9, t)
+        assert out.is_locked is True and (out.x, out.y) == (400.0, 300.0)
+    t += 0.033
+    stab.update(1600.0, 850.0, 0.0, t, is_blinking=True)
+    for _ in range(10):
+        t += 0.033
+        out = stab.update(1600.0, 850.0, 0.9, t)
+        assert out.is_locked is True and (out.x, out.y) == (400.0, 300.0)
+
+    # Open full hand: cursor follows eyes smoothly straight to (1600, 850)!
+    stab.set_gaze_move_active(True, t)
+    for _ in range(20):
+        t += 0.033
+        moving = stab.update(1600.0, 850.0, 0.9, t)
+        assert moving.is_locked is False
+    assert math.hypot(moving.x - 1600.0, moving.y - 850.0) < 30.0
+
+    # Close fist / drop hand: cursor locks dead-still (0.00 px shake) right where eyes were looking!
+    stab.set_gaze_move_active(False, t)
+    parked = stab.update(200.0, 200.0, 0.9, t + 0.033)
+    assert parked.is_locked is True
+    assert math.hypot(parked.x - 1600.0, parked.y - 850.0) < 30.0
+    for _ in range(15):
+        t += 0.033
+        still = stab.update(100.0, 900.0, 0.9, t)
+        assert still.is_locked is True
+        assert (still.x, still.y) == (parked.x, parked.y)

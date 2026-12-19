@@ -18,6 +18,7 @@ class Eye68TrayIcon(QObject):
     calibrate_requested = Signal()
     settings_requested = Signal()
     toggle_overlay_requested = Signal()
+    toggle_grid_mode_requested = Signal(bool)
     toggle_click_actions_requested = Signal(bool)
     exit_requested = Signal()
 
@@ -49,6 +50,12 @@ class Eye68TrayIcon(QObject):
         self._act_overlay = QAction("Toggle Virtual Cursor", self._menu)
         self._act_overlay.triggered.connect(self.toggle_overlay_requested.emit)
         self._menu.addAction(self._act_overlay)
+
+        self._act_grid = QAction("4×4 Grid Mode", self._menu)
+        self._act_grid.setCheckable(True)
+        self._act_grid.setChecked(False)
+        self._act_grid.toggled.connect(self.toggle_grid_mode_requested.emit)
+        self._menu.addAction(self._act_grid)
 
         self._act_clicks = QAction("Enable Click Actions", self._menu)
         self._act_clicks.setCheckable(True)
@@ -89,6 +96,11 @@ class Eye68TrayIcon(QObject):
         self._act_clicks.blockSignals(True)
         self._act_clicks.setChecked(bool(enabled))
         self._act_clicks.blockSignals(False)
+
+    def set_grid_mode_checked(self, enabled: bool) -> None:
+        self._act_grid.blockSignals(True)
+        self._act_grid.setChecked(bool(enabled))
+        self._act_grid.blockSignals(False)
 
     def set_running(self, running: bool, status_text: str = "") -> None:
         self._act_start.setEnabled(not running)

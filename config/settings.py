@@ -204,9 +204,10 @@ class FilterSettings:
     lost_fade_delay_ms: float = 150.0
     lost_fade_duration_ms: float = 350.0
     fixation_deadzone_px: float = 0.0
-    blink_to_move_enabled: bool = True
+    blink_to_move_enabled: bool = False
     blink_move_min_distance_px: float = 80.0
     blink_settle_frames: int = 4
+    open_hand_move_enabled: bool = True
     fixation_lock_enabled: bool = True
     fixation_lock_radius_px: float = 120.0
     fixation_break_ms: float = 200.0
@@ -225,14 +226,18 @@ class InteractionSettings:
     enable_discovery_ring: bool = True
     ring_appear_delay_ms: float = 160.0
     ring_radius_px: int = 140
-    max_detected_elements: int = 12
+    max_detected_elements: int = 60
     enable_hand_gestures: bool = True
     enable_click_actions: bool = True
-    pinch_close_ratio: float = 0.34
-    pinch_open_ratio: float = 0.50
+    open_hand_hold_frames: int = 2
+    open_hand_release_frames: int = 2
+    pinch_close_ratio: float = 0.37
+    pinch_open_ratio: float = 0.45
     pinch_hold_frames: int = 2
-    pinch_cooldown_ms: float = 280.0
-    one_finger_min_pinch_ratio: float = 0.58
+    pinch_cooldown_ms: float = 260.0
+    pinch_repeat_hold_ms: float = 0.0  # 0 = strictly one element per deliberate pinch (no auto-cycling).
+    post_pinch_click_guard_ms: float = 550.0
+    one_finger_min_pinch_ratio: float = 0.56
     one_finger_tap_velocity: float = 1.25
     one_finger_tap_delta: float = 0.19
     double_click_window_ms: float = 420.0
@@ -284,6 +289,19 @@ class DashboardSettings:
 
 
 @dataclass
+class GridSettings:
+    """Optional screen grid targeting mode (highest circle-overlap cell wins)."""
+
+    enabled: bool = False  # Toggleable in dashboard Controls, Settings, and system tray.
+    rows: int = 4
+    cols: int = 4
+    show_grid_lines: bool = True
+    show_cell_labels: bool = True
+    grid_line_opacity: float = 0.24
+    scan_full_cell: bool = True
+
+
+@dataclass
 class DesktopSettings:
     minimize_to_tray: bool = True
     start_minimized: bool = False
@@ -302,6 +320,7 @@ class AppSettings:
     dashboard: DashboardSettings = field(default_factory=DashboardSettings)
     desktop: DesktopSettings = field(default_factory=DesktopSettings)
     interaction: InteractionSettings = field(default_factory=InteractionSettings)
+    grid: GridSettings = field(default_factory=GridSettings)
 
     @property
     def data_dir(self) -> Path:
@@ -358,6 +377,7 @@ class AppSettings:
             dashboard=_from_dict(DashboardSettings, raw.get("dashboard", {})),
             desktop=_from_dict(DesktopSettings, raw.get("desktop", {})),
             interaction=_from_dict(InteractionSettings, raw.get("interaction", {})),
+            grid=_from_dict(GridSettings, raw.get("grid", {})),
         )
 
 

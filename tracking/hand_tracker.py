@@ -40,6 +40,7 @@ class HandSnapshot:
     pinch_ratio: float
     gesture_state: str
     timestamp_sec: float
+    move_cursor_active: bool = False
 
 
 class HandTrackerWorker:
@@ -184,6 +185,7 @@ class HandTrackerWorker:
                         pinch_ratio=self._recognizer.last_pinch_ratio,
                         gesture_state=event.debug_state,
                         timestamp_sec=now,
+                        move_cursor_active=event.move_cursor_active,
                     )
         except Exception as exc:
             logger.exception("Unhandled error in HandTrackerWorker")

@@ -51,7 +51,13 @@ def test_element_dedupe_prefers_innermost_and_sorts_by_distance() -> None:
 
 
 def test_pinch_cycles_once_per_touch_with_hysteresis() -> None:
-    cfg = InteractionSettings(pinch_close_ratio=0.34, pinch_open_ratio=0.50, pinch_hold_frames=2, pinch_cooldown_ms=200.0)
+    cfg = InteractionSettings(
+        pinch_close_ratio=0.37,
+        pinch_open_ratio=0.45,
+        pinch_hold_frames=2,
+        pinch_cooldown_ms=200.0,
+        pinch_repeat_hold_ms=0.0,
+    )
     rec = GestureRecognizer(cfg)
     t = 0.0
 
@@ -63,17 +69,44 @@ def test_pinch_cycles_once_per_touch_with_hysteresis() -> None:
     # Second close frame -> triggers PINCH_CYCLE once!
     t += 0.033
     assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.PINCH_CYCLE
-    # Holding pinch does NOT spam cycle.
-    for _ in range(5):
+    # Holding pinch continuously (even > 1.5s) MUST NOT auto-advance!
+    for _ in range(50):
         t += 0.033
         assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.NONE
-    # Release past open threshold, then pinch again -> triggers second cycle.
+    # Release past open threshold, then pinch again -> advances to next element.
     t += 0.1
     assert rec.update(_hand_pose(pinch_dist=0.14), t).event_type == GestureEventType.NONE
-    t += 0.1
+    t += 0.25
     assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.NONE
     t += 0.033
     assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.PINCH_CYCLE
+    # Dropping the hand also resets pinch state cleanly so next raise+pinch works immediately.
+    t += 0.1
+    assert rec.update(None, t).event_type == GestureEventType.NONE
+    t += 0.25
+    assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.NONE
+    t += 0.033
+    assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.PINCH_CYCLE
+
+
+def test_post_pinch_click_guard_prevents_accidental_click() -> None:
+    cfg = InteractionSettings(
+        pinch_close_ratio=0.37,
+        pinch_open_ratio=0.45,
+        pinch_hold_frames=1,
+        pinch_cooldown_ms=100.0,
+        post_pinch_click_guard_ms=500.0,
+    )
+    rec = GestureRecognizer(cfg)
+    t = 0.0
+    assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.PINCH_CYCLE
+    # Release rapidly into one-finger pose and flick downward inside 500 ms guard window.
+    t += 0.08
+    rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.25), t)
+    t += 0.04
+    rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.35), t)
+    t += 0.6
+    assert rec.flush_timers(t) is None
 
 
 def test_one_finger_single_and_double_click() -> None:
@@ -112,7 +145,131 @@ def test_one_finger_single_and_double_click() -> None:
     assert ev2.event_type == GestureEventType.DOUBLE_CLICK
 
 
-def test_click_executor_dry_run_and_disabled() -> None:
+def test_open_hand_gesture_unlocks_and_fist_locks_cleanly() -> None:
+    cfg = InteractionSettings(open_hand_hold_frames=2, open_hand_release_frames=2, pinch_open_ratio=0.45)
+    rec = GestureRecognizer(cfg)
+    # Full open palm: index + middle + ring + pinky ALL extended, thumb separated.
+    open_palm = _hand_pose(pinch_dist=0.16, index_tip_y=0.25, others_curled=False)
+    # Closed fist: all fingers curled.
+    fist = _hand_pose(pinch_dist=0.12, index_tip_y=0.62, others_curled=True)
+    # 2 fingers only MUST NOT unlock cursor!
+    two_fingers = _hand_pose(pinch_dist=0.16, index_tip_y=0.25, others_curled=True)
+    two_fingers[12] = (0.50, 0.25, 0.0)
+
+    t = 0.0
+    assert rec.update(two_fingers, t).move_cursor_active is False
+    t += 0.033
+    assert rec.update(two_fingers, t).move_cursor_active is False
+
+    t += 0.033
+    assert rec.update(open_palm, t).move_cursor_active is False
+    t += 0.033
+    ev = rec.update(open_palm, t)
+    assert ev.move_cursor_active is True
+    assert ev.event_type == GestureEventType.NONE
+    assert "OPEN HAND" in ev.debug_state
+
+    # Closing into a fist locks the cursor cleanly after release debounce.
+    t += 0.033
+    assert rec.update(fist, t).move_cursor_active is True
+    t += 0.033
+    assert rec.update(fist, t).move_cursor_active is False
+
+
+def test_element_dedupe_drops_patternless_wrappers_and_numbers_all_rows() -> None:
+    raw = [
+        # Wide static Chromium markdown <li> wrappers (no UIA pattern)
+        ("Commit: ac6a68b — Add hybrid MobileOne-S0...", "ListItem", 501, 504, 991, 544),
+        ("Tracking & gaze: tracking/init.py, ...", "ListItem", 536, 629, 991, 689),
+        ("App, UI & interaction: main.py, ...", "ListItem", 536, 728, 991, 788),
+        # Compact legacy Win32 row with no pattern & no children -> kept!
+        ("Open File", "ListItem", 540, 560, 660, 584),
+        # Real clickable child buttons spanning compact 20px rows
+        ("tracking/init.py", "Button", 628, 629, 739, 649),
+        ("tracking/eye_tracker.py", "Button", 744, 629, 891, 649),
+        ("tracking/face_tracker.py", "Button", 536, 649, 687, 669),
+        ("tracking/gaze_estimator.py", "Button", 692, 649, 861, 669),
+        ("tracking/pipeline.py", "Button", 536, 669, 666, 689),
+        ("main.py", "Button", 655, 728, 719, 748),
+        ("ui/dashboard.py", "Button", 724, 728, 834, 748),
+        # Out-of-circle button sitting inside the last wrapper -> excluded by region_filter
+        ("far_away.py", "Button", 1100, 728, 1200, 748),
+    ]
+    flags = {
+        (501, 504, 991, 544, "ListItem"): False,
+        (536, 629, 991, 689, "ListItem"): False,
+        (536, 728, 991, 788, "ListItem"): False,
+        (540, 560, 660, 584, "ListItem"): False,
+        (628, 629, 739, 649, "Button"): True,
+        (744, 629, 891, 649, "Button"): True,
+        (536, 649, 687, 669, "Button"): True,
+        (692, 649, 861, 669, "Button"): True,
+        (536, 669, 666, 689, "Button"): True,
+        (655, 728, 719, 748, "Button"): True,
+        (724, 728, 834, 748, "Button"): True,
+        (1100, 728, 1200, 748, "Button"): True,
+    }
+    elems = _dedupe_and_sort(
+        raw,
+        cx=720,
+        cy=660,
+        max_elements=60,
+        pattern_flags=flags,
+        region_filter=lambda l, t, r, b: _circle_intersects_rect(720, 660, 180, l, t, r, b),
+    )
+    names = [e.name for e in elems]
+    assert names == [
+        "Open File",
+        "tracking/init.py",
+        "tracking/eye_tracker.py",
+        "tracking/face_tracker.py",
+        "tracking/gaze_estimator.py",
+        "tracking/pipeline.py",
+        "main.py",
+        "ui/dashboard.py",
+    ]
+    assert [e.element_id for e in elems] == list(range(1, 9))
+
+
+def test_discovery_overlay_places_non_overlapping_numbered_badges() -> None:
+    from PySide6.QtCore import QRectF
+    from PySide6.QtWidgets import QApplication
+    from config.settings import ScreenInfo
+    from overlay.discovery_overlay import DiscoveryRingOverlay
+
+    _app = QApplication.instance() or QApplication([])
+    screen = ScreenInfo(
+        name="TEST",
+        logical_x=0,
+        logical_y=0,
+        logical_width=1536,
+        logical_height=864,
+        physical_width=1920,
+        physical_height=1080,
+        device_pixel_ratio=1.25,
+    )
+    ov = DiscoveryRingOverlay(screen)
+    ov.resize(400, 400)
+    placed: list[QRectF] = []
+    # Two adjacent buttons sharing almost the same top-left corner + a 2-digit badge.
+    b1 = ov._place_badge(QRectF(50, 50, 100, 20), 1, placed, selected=False)
+    b2 = ov._place_badge(QRectF(52, 52, 100, 20), 2, placed, selected=False)
+    b12 = ov._place_badge(QRectF(54, 54, 100, 20), 12, placed, selected=False)
+    assert not b1.intersects(b2)
+    assert not b1.intersects(b12)
+    assert not b2.intersects(b12)
+    assert b12.width() > b1.width()
+
+
+def test_probe_offsets_and_click_executor_dry_run() -> None:
+    from interaction.element_detector import ElementDetector
+
+    det = ElementDetector()
+    circle_pts = det._probe_offsets(500.0, 500.0, 140.0, None)
+    assert len(circle_pts) == 9
+    cell_pts = det._probe_offsets(720.0, 675.0, 275.0, (480, 540, 960, 810))
+    assert len(cell_pts) == 9
+
     ex_off = ClickExecutor(enabled=False, dry_run=True)
     assert ex_off.click(100, 200) is False
     assert ex_off.history == []

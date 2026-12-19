@@ -294,6 +294,7 @@ class DashboardWindow(QMainWindow):
     gaze_backend_changed = Signal(str)
     profile_selected = Signal(str)
     profile_deleted = Signal(str)
+    grid_mode_toggled = Signal(bool)
     monitor_changed = Signal(str)
     startup_toggled = Signal(bool)
     hotkey_apply_requested = Signal(str)
@@ -444,6 +445,17 @@ class DashboardWindow(QMainWindow):
         cond_row.addWidget(QLabel("Accuracy condition label:"))
         cond_row.addWidget(self.cmb_condition, stretch=1)
         ctrl_layout.addLayout(cond_row, 2, 2, 1, 2)
+
+        self.btn_grid_mode = QPushButton(
+            f"{self.settings.grid.rows}×{self.settings.grid.cols} Grid: ON"
+            if self.settings.grid.enabled
+            else f"{self.settings.grid.rows}×{self.settings.grid.cols} Grid: OFF"
+        )
+        self.btn_grid_mode.setCheckable(True)
+        self.btn_grid_mode.setChecked(self.settings.grid.enabled)
+        self.btn_grid_mode.setToolTip("Divide screen into a grid and pick the cell with highest circle overlap area")
+        self.btn_grid_mode.clicked.connect(self._on_grid_btn)
+        ctrl_layout.addWidget(self.btn_grid_mode, 2, 0, 1, 2)
         left_col.addWidget(ctrl_group)
 
         # RIGHT: Tabs for Telemetry & Settings.
@@ -536,6 +548,8 @@ class DashboardWindow(QMainWindow):
         self.spn_outlier_vel = self._dbl_spin(1000.0, 20000.0, 250.0, self.settings.filter.outlier_velocity_px_per_s, decimals=0)
         self.chk_blink_freeze = QCheckBox("Freeze cursor during blinks")
         self.chk_blink_freeze.setChecked(self.settings.filter.freeze_on_blink)
+        self.chk_open_hand_move = QCheckBox("Open hand = move cursor with eyes (fist/down locks)")
+        self.chk_open_hand_move.setChecked(self.settings.filter.open_hand_move_enabled)
         self.chk_blink_to_move = QCheckBox("Blink to move cursor (stays locked until next blink)")
         self.chk_blink_to_move.setChecked(self.settings.filter.blink_to_move_enabled)
         self.chk_fix_lock = QCheckBox("Fixation-lock cursor (zero shake)")
@@ -546,6 +560,7 @@ class DashboardWindow(QMainWindow):
         for w in (self.spn_min_cutoff, self.spn_beta, self.spn_d_cutoff, self.spn_outlier_vel, self.spn_lock_radius):
             w.valueChanged.connect(self._on_tuning_changed)
         self.chk_blink_freeze.toggled.connect(self._on_tuning_changed)
+        self.chk_open_hand_move.toggled.connect(self._on_tuning_changed)
         self.chk_blink_to_move.toggled.connect(self._on_tuning_changed)
         self.chk_fix_lock.toggled.connect(self._on_tuning_changed)
         ff.addRow("Min cutoff (Hz):", self.spn_min_cutoff)
@@ -553,6 +568,7 @@ class DashboardWindow(QMainWindow):
         ff.addRow("Derivative cutoff (Hz):", self.spn_d_cutoff)
         ff.addRow("Outlier vel. (px/s):", self.spn_outlier_vel)
         ff.addRow("Lock radius (px):", self.spn_lock_radius)
+        ff.addRow("", self.chk_open_hand_move)
         ff.addRow("", self.chk_blink_to_move)
         ff.addRow("", self.chk_fix_lock)
         ff.addRow("", self.chk_blink_freeze)
@@ -580,6 +596,10 @@ class DashboardWindow(QMainWindow):
         self.spn_ring_radius = QSpinBox()
         self.spn_ring_radius.setRange(60, 320)
         self.spn_ring_radius.setValue(int(self.settings.interaction.ring_radius_px))
+        self.spn_max_elements = QSpinBox()
+        self.spn_max_elements.setRange(10, 120)
+        self.spn_max_elements.setSingleStep(5)
+        self.spn_max_elements.setValue(int(self.settings.interaction.max_detected_elements))
         self.chk_hand_gestures = QCheckBox("Enable hand gestures (pinch=cycle, 1-finger=click)")
         self.chk_hand_gestures.setChecked(self.settings.interaction.enable_hand_gestures)
         self.chk_click_actions = QCheckBox("Enable OS click / double-click actions")
@@ -587,11 +607,40 @@ class DashboardWindow(QMainWindow):
         for w in (self.chk_discovery_ring, self.chk_hand_gestures, self.chk_click_actions):
             w.toggled.connect(self._on_tuning_changed)
         self.spn_ring_radius.valueChanged.connect(self._on_tuning_changed)
+        self.spn_max_elements.valueChanged.connect(self._on_tuning_changed)
         inf.addRow("Ring radius (px):", self.spn_ring_radius)
+        inf.addRow("Max elements in ring:", self.spn_max_elements)
         inf.addRow("", self.chk_discovery_ring)
         inf.addRow("", self.chk_hand_gestures)
         inf.addRow("", self.chk_click_actions)
         tune_layout.addWidget(inter_group)
+
+        grid_group = QGroupBox("Screen Grid Mode (Highest Overlap Cell)")
+        gf = QFormLayout(grid_group)
+        self.chk_grid_enabled = QCheckBox("Enable screen grid targeting")
+        self.chk_grid_enabled.setChecked(self.settings.grid.enabled)
+        self.cmb_grid_dims = QComboBox()
+        self.cmb_grid_dims.addItem("3×3 (large cells)", (3, 3))
+        self.cmb_grid_dims.addItem("4×4 (balanced)", (4, 4))
+        self.cmb_grid_dims.addItem("5×5 (fine cells)", (5, 5))
+        idx_gd = self.cmb_grid_dims.findData((self.settings.grid.rows, self.settings.grid.cols))
+        if idx_gd >= 0:
+            self.cmb_grid_dims.setCurrentIndex(idx_gd)
+        self.chk_grid_lines = QCheckBox("Show grid lines")
+        self.chk_grid_lines.setChecked(self.settings.grid.show_grid_lines)
+        self.chk_grid_labels = QCheckBox("Show cell labels & overlap %")
+        self.chk_grid_labels.setChecked(self.settings.grid.show_cell_labels)
+        self.chk_grid_full_scan = QCheckBox("Scan complete winning cell for elements")
+        self.chk_grid_full_scan.setChecked(self.settings.grid.scan_full_cell)
+        for w in (self.chk_grid_enabled, self.chk_grid_lines, self.chk_grid_labels, self.chk_grid_full_scan):
+            w.toggled.connect(self._on_tuning_changed)
+        self.cmb_grid_dims.currentIndexChanged.connect(self._on_tuning_changed)
+        gf.addRow("Grid size:", self.cmb_grid_dims)
+        gf.addRow("", self.chk_grid_enabled)
+        gf.addRow("", self.chk_grid_lines)
+        gf.addRow("", self.chk_grid_labels)
+        gf.addRow("", self.chk_grid_full_scan)
+        tune_layout.addWidget(grid_group)
 
         ov_group = QGroupBox("Virtual Cursor Appearance (#D4FF00)")
         of = QFormLayout(ov_group)
@@ -812,10 +861,14 @@ class DashboardWindow(QMainWindow):
         if snapshot.stabilized.is_element_locked:
             self.lbl_cursor_mode.setText("SNAPPED ON ELEMENT")
         elif snapshot.stabilized.is_locked:
-            if self.settings.filter.blink_to_move_enabled:
+            if self.settings.filter.open_hand_move_enabled:
+                self.lbl_cursor_mode.setText("LOCKED (open hand to move)")
+            elif self.settings.filter.blink_to_move_enabled:
                 self.lbl_cursor_mode.setText("LOCKED (blink to move)")
             else:
                 self.lbl_cursor_mode.setText("LOCKED (0 px shake)")
+        elif self.settings.filter.open_hand_move_enabled:
+            self.lbl_cursor_mode.setText("MOVING (open hand)")
         elif self.settings.filter.fixation_lock_enabled or self.settings.filter.blink_to_move_enabled:
             self.lbl_cursor_mode.setText("GLIDING")
         else:
@@ -899,6 +952,7 @@ class DashboardWindow(QMainWindow):
         self.settings.filter.d_cutoff = float(self.spn_d_cutoff.value())
         self.settings.filter.outlier_velocity_px_per_s = float(self.spn_outlier_vel.value())
         self.settings.filter.freeze_on_blink = self.chk_blink_freeze.isChecked()
+        self.settings.filter.open_hand_move_enabled = self.chk_open_hand_move.isChecked()
         self.settings.filter.blink_to_move_enabled = self.chk_blink_to_move.isChecked()
         self.settings.filter.fixation_lock_enabled = self.chk_fix_lock.isChecked()
         self.settings.filter.fixation_lock_radius_px = float(self.spn_lock_radius.value())
@@ -906,8 +960,18 @@ class DashboardWindow(QMainWindow):
         self.settings.tracking.use_subpixel_pupil_refinement = self.chk_subpixel_pupil.isChecked()
         self.settings.interaction.enable_discovery_ring = self.chk_discovery_ring.isChecked()
         self.settings.interaction.ring_radius_px = int(self.spn_ring_radius.value())
+        self.settings.interaction.max_detected_elements = int(self.spn_max_elements.value())
         self.settings.interaction.enable_hand_gestures = self.chk_hand_gestures.isChecked()
         self.settings.interaction.enable_click_actions = self.chk_click_actions.isChecked()
+
+        self.settings.grid.enabled = self.chk_grid_enabled.isChecked()
+        dims = self.cmb_grid_dims.currentData()
+        if isinstance(dims, tuple) and len(dims) == 2:
+            self.settings.grid.rows, self.settings.grid.cols = int(dims[0]), int(dims[1])
+        self.settings.grid.show_grid_lines = self.chk_grid_lines.isChecked()
+        self.settings.grid.show_cell_labels = self.chk_grid_labels.isChecked()
+        self.settings.grid.scan_full_cell = self.chk_grid_full_scan.isChecked()
+        self.set_grid_mode_ui(self.settings.grid.enabled)
 
         self.settings.overlay.radius_px = int(self.spn_cursor_radius.value())
         self.settings.overlay.opacity = float(self.spn_cursor_opacity.value())
@@ -952,6 +1016,23 @@ class DashboardWindow(QMainWindow):
         self.chk_startup.blockSignals(True)
         self.chk_startup.setChecked(enabled)
         self.chk_startup.blockSignals(False)
+
+    def _on_grid_btn(self, checked: bool) -> None:
+        self.settings.grid.enabled = bool(checked)
+        self.set_grid_mode_ui(bool(checked))
+        self.grid_mode_toggled.emit(bool(checked))
+        self.settings_changed.emit()
+
+    def set_grid_mode_ui(self, enabled: bool) -> None:
+        self.btn_grid_mode.blockSignals(True)
+        self.btn_grid_mode.setChecked(bool(enabled))
+        self.btn_grid_mode.setText(
+            f"{self.settings.grid.rows}×{self.settings.grid.cols} Grid: {'ON' if enabled else 'OFF'}"
+        )
+        self.btn_grid_mode.blockSignals(False)
+        self.chk_grid_enabled.blockSignals(True)
+        self.chk_grid_enabled.setChecked(bool(enabled))
+        self.chk_grid_enabled.blockSignals(False)
 
     def set_click_actions_checkbox(self, enabled: bool) -> None:
         self.chk_click_actions.blockSignals(True)

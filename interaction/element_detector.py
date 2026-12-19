@@ -18,6 +18,8 @@ from typing import Callable
 logger = logging.getLogger(__name__)
 
 # UIA ControlType IDs considered interactively clickable/focusable.
+# Note: Container strips like Tab (50019) and ToolBar (50021) are intentionally excluded
+# so only real clickable children (e.g. TabItem, Button) get numbered.
 _INTERACTIVE_CONTROL_TYPES = {
     50000: "Button",
     50002: "CheckBox",
@@ -27,11 +29,38 @@ _INTERACTIVE_CONTROL_TYPES = {
     50007: "ListItem",
     50011: "MenuItem",
     50013: "RadioButton",
+    50016: "Spinner",
+    50017: "Slider",
     50018: "TabItem",
     50024: "TreeItem",
+    50029: "DataItem",
     50031: "SplitButton",
-    50019: "Tab",
+    50035: "HeaderItem",
 }
+
+_CONTAINER_ITEM_TYPES = {50007, 50029}  # ListItem, DataItem
+
+_CONTROL_TYPE_NAMES = {
+    50006: "Image",
+    50020: "Text",
+    50025: "Custom",
+    50026: "Group",
+    50030: "Document",
+    50033: "Pane",
+}
+
+# UIA property IDs for batched FindAllBuildCache calls.
+_UIA_BOUNDING_RECT_PID = 30001
+_UIA_PROCESS_ID_PID = 30002
+_UIA_CONTROL_TYPE_PID = 30003
+_UIA_NAME_PID = 30005
+_UIA_IS_ENABLED_PID = 30010
+_UIA_IS_OFFSCREEN_PID = 30022
+_UIA_EXPAND_COLLAPSE_PID = 30028
+_UIA_INVOKE_PID = 30031
+_UIA_SELECTION_ITEM_PID = 30036
+_UIA_TOGGLE_PID = 30041
+_TREE_SCOPE_DESCENDANTS = 4
 
 
 @dataclass(frozen=True)
@@ -94,52 +123,74 @@ def _contains_ratio(outer: tuple[int, int, int, int], inner: tuple[int, int, int
     return (iw * ih) / float(inner_area)
 
 
+def _rects_intersect(
+    a: tuple[int, int, int, int],
+    b: tuple[int, int, int, int],
+) -> bool:
+    return a[2] > b[0] and a[0] < b[2] and a[3] > b[1] and a[1] < b[3]
+
+
 def _dedupe_and_sort(
     raw_items: list[tuple[str, str, int, int, int, int]],
     cx: float,
     cy: float,
     max_elements: int,
+    *,
+    pattern_flags: dict[tuple[int, int, int, int, str], bool] | None = None,
+    region_filter: Callable[[int, int, int, int], bool] | None = None,
 ) -> list[DetectedElement]:
-    """Deduplicate overlapping boxes and drop wrapper containers enclosing smaller controls."""
-    # Sort smallest area first so inner buttons/links win over enclosing containers.
+    """Deduplicate overlapping boxes, drop wrapper containers, and number in reading order."""
+    # Sort smallest area first so inner buttons/links always beat enclosing wrappers.
     ordered = sorted(
         raw_items,
-        key=lambda item: ((item[4] - item[2]) * (item[5] - item[3]), 0 if item[0] else 1),
+        key=lambda item: (
+            (item[4] - item[2]) * (item[5] - item[3]),
+            0 if (pattern_flags or {}).get((item[2], item[3], item[4], item[5], item[1]), True) else 1,
+            0 if item[0] else 1,
+        ),
     )
     kept: list[tuple[str, str, int, int, int, int]] = []
     for cand in ordered:
-        rect = (cand[2], cand[3], cand[4], cand[5])
-        cand_area = max(1, (rect[2] - rect[0]) * (rect[3] - rect[1]))
-        ccx, ccy = 0.5 * (rect[0] + rect[2]), 0.5 * (rect[1] + rect[3])
+        name, ctype, l, t, r, b = cand
+        rect = (l, t, r, b)
+        cand_area = max(1, (r - l) * (b - t))
+        ccx, ccy = 0.5 * (l + r), 0.5 * (t + b)
+        has_pat = True if pattern_flags is None else bool(pattern_flags.get((l, t, r, b, ctype), False))
         dup = False
         children_inside = 0
+        largest_child_area = 0
         for ex in kept:
             er = (ex[2], ex[3], ex[4], ex[5])
             ex_area = max(1, (er[2] - er[0]) * (er[3] - er[1]))
             ecx, ecy = 0.5 * (er[0] + er[2]), 0.5 * (er[1] + er[3])
-            if math.hypot(ccx - ecx, ccy - ecy) <= 10.0 or _rect_iou(rect, er) > 0.72:
+            if math.hypot(ccx - ecx, ccy - ecy) <= 6.0 or _rect_iou(rect, er) > 0.72:
                 dup = True
                 break
             # Count smaller already-kept clickable elements sitting inside this candidate.
-            if cand_area > ex_area * 1.35 and _contains_ratio(rect, er) >= 0.80:
+            if cand_area > ex_area * 1.25 and _contains_ratio(rect, er) >= 0.72:
                 children_inside += 1
-        # Drop paragraph/bullet-list wrapper containers that hold multiple clickable items
-        # (or a single clickable child inside a much larger > 3x box).
-        if not dup and children_inside >= 2:
+                if ex_area > largest_child_area:
+                    largest_child_area = ex_area
+        if dup:
             continue
-        if not dup and children_inside == 1:
-            largest_child_area = max(
-                (ex[4] - ex[2]) * (ex[5] - ex[3])
-                for ex in kept
-                if _contains_ratio(rect, (ex[2], ex[3], ex[4], ex[5])) >= 0.80
-            )
-            if cand_area > largest_child_area * 3.0:
+        # Drop paragraph/bullet-list/panel wrappers enclosing multiple clickable controls
+        # (or enclosing a clickable child inside a noticeably larger box).
+        if children_inside >= 2:
+            continue
+        if children_inside == 1:
+            if (ctype in ("ListItem", "DataItem") and not has_pat) or (cand_area > largest_child_area * 2.5):
                 continue
-        if not dup:
-            kept.append(cand)
+        # Pattern-less ListItem/DataItem rows that are wide or tall are almost always
+        # static Chromium/Electron markdown bullets rather than clickable items.
+        if ctype in ("ListItem", "DataItem") and pattern_flags is not None and not has_pat:
+            if (r - l) > 360 or (b - t) > 46 or not name:
+                continue
+        kept.append(cand)
 
     results: list[DetectedElement] = []
     for name, ctype, l, t, r, b in kept:
+        if region_filter is not None and not region_filter(l, t, r, b):
+            continue
         ecx, ecy = 0.5 * (l + r), 0.5 * (t + b)
         dist = math.hypot(ecx - cx, ecy - cy)
         results.append(
@@ -154,8 +205,12 @@ def _dedupe_and_sort(
                 distance_px=dist,
             )
         )
+    # Keep the N closest elements to the gaze center, then sort in clean reading order
+    # (18 px row bucket matches compact 20 px IDE/browser lines without zigzagging).
     results.sort(key=lambda e: (e.distance_px, e.top, e.left))
-    results = results[: max(1, int(max_elements))]
+    if max_elements > 0:
+        results = results[: max(1, int(max_elements))]
+    results.sort(key=lambda e: (int(round((0.5 * (e.top + e.bottom)) / 18.0)), e.left))
     return [
         DetectedElement(
             element_id=i + 1,
@@ -178,7 +233,15 @@ class ElementDetector:
         self._own_pid = os.getpid()
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
-        self._pending_req: tuple[int, float, float, float, int, Callable[[int, list[DetectedElement]], None]] | None = None
+        self._pending_req: tuple[
+            int,
+            float,
+            float,
+            float,
+            int,
+            tuple[int, int, int, int] | None,
+            Callable[[int, list[DetectedElement]], None],
+        ] | None = None
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -209,6 +272,7 @@ class ElementDetector:
         radius_px: float,
         max_elements: int,
         callback: Callable[[int, list[DetectedElement]], None],
+        clip_rect: tuple[int, int, int, int] | None = None,
     ) -> None:
         """Queue the latest scan request (superseding any unstarted older scan)."""
         self.start()
@@ -219,6 +283,7 @@ class ElementDetector:
                 float(center_y),
                 float(radius_px),
                 int(max_elements),
+                clip_rect,
                 callback,
             )
             self._cond.notify()
@@ -244,9 +309,9 @@ class ElementDetector:
 
                 if req is None:
                     continue
-                req_id, cx, cy, r, max_el, cb = req
+                req_id, cx, cy, r, max_el, clip_rect, cb = req
                 try:
-                    elems = self._scan_circle_uia(auto, cx, cy, r, max_el)
+                    elems = self._scan_circle_uia(auto, cx, cy, r, max_el, clip_rect=clip_rect)
                 except Exception as exc:
                     logger.debug("UIA scan failed at (%.0f, %.0f): %s", cx, cy, exc)
                     elems = []
@@ -255,19 +320,21 @@ class ElementDetector:
                 except Exception:
                     logger.exception("ElementDetector callback failed")
 
-    def _scan_circle_uia(
-        self,
-        auto,
+    @staticmethod
+    def _probe_offsets(
         cx: float,
         cy: float,
         radius: float,
-        max_elements: int,
-    ) -> list[DetectedElement]:
-        t0 = time.perf_counter()
-        raw_items: list[tuple[str, str, int, int, int, int]] = []
-        visited_roots: dict[tuple[int, ...], object] = {}
-
-        # Compact radial probe grid captures neighboring buttons & finds their container window.
+        clip_rect: tuple[int, int, int, int] | None,
+    ) -> list[tuple[float, float]]:
+        if clip_rect is not None:
+            cl, ct, cr, cb = clip_rect
+            cw, ch = max(1, cr - cl), max(1, cb - ct)
+            return [
+                (cl + cw * fx - cx, ct + ch * fy - cy)
+                for fy in (0.18, 0.50, 0.82)
+                for fx in (0.18, 0.50, 0.82)
+            ]
         offsets = [(0.0, 0.0)]
         for ang_deg in (0, 90, 180, 270):
             ang = math.radians(ang_deg)
@@ -275,45 +342,149 @@ class ElementDetector:
         for ang_deg in (45, 135, 225, 315):
             ang = math.radians(ang_deg)
             offsets.append((math.cos(ang) * radius * 0.80, math.sin(ang) * radius * 0.80))
+        return offsets
 
-        def consider_control(ctrl) -> bool:
+    def _top_level_window_for(self, ctrl) -> object | None:
+        cur = ctrl
+        for _ in range(18):
             try:
-                if ctrl is None or ctrl.ProcessId == self._own_pid:
-                    return False
-                if ctrl.IsOffscreen or not ctrl.IsEnabled:
-                    return False
-                rect = ctrl.BoundingRectangle
-                if rect is None:
-                    return False
-                l, t, r, b = int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
-                w, h = r - l, b - t
-                if w < 12 or h < 12 or (w > 900 and h > 450):
-                    return False
-                if not _circle_intersects_rect(cx, cy, radius, l, t, r, b):
-                    return False
-                ct_id = int(ctrl.ControlType)
-                ctype = _INTERACTIVE_CONTROL_TYPES.get(ct_id)
-                if ctype is None:
-                    # Also accept custom/desktop elements that explicitly advertise InvokePattern.
-                    name = (ctrl.Name or "").strip()
-                    if not name:
-                        return False
-                    try:
-                        if ctrl.GetInvokePattern() is None:
-                            return False
-                        ctype = ctrl.ControlTypeName.replace("Control", "") or "Element"
-                    except Exception:
-                        return False
-                else:
-                    name = (ctrl.Name or "").strip()
-                raw_items.append((name, ctype, l, t, r, b))
-                return True
+                parent = cur.GetParentControl()
+                if parent is None:
+                    break
+                if parent.ClassName == "#32769":
+                    break
+                cur = parent
             except Exception:
-                return False
+                break
+        try:
+            if cur is None or cur.ProcessId == self._own_pid:
+                return None
+        except Exception:
+            return None
+        return cur
 
-        # Probe points directly first (fast!).
+    def _scan_windows_batched(
+        self,
+        auto,
+        windows: list[object],
+        cx: float,
+        cy: float,
+        radius: float,
+        clip_rect: tuple[int, int, int, int] | None,
+        t0: float,
+    ) -> tuple[list[tuple[str, str, int, int, int, int]], dict[tuple[int, int, int, int, str], bool], bool]:
+        """Single cross-process FindAllBuildCache per window under the circle/cell."""
+        ui = auto.uiautomation._AutomationClient.instance().IUIAutomation
+        cids = tuple(_INTERACTIVE_CONTROL_TYPES.keys())
+        cond_ct = ui.CreatePropertyCondition(_UIA_CONTROL_TYPE_PID, cids[0])
+        for cid in cids[1:]:
+            cond_ct = ui.CreateOrCondition(cond_ct, ui.CreatePropertyCondition(_UIA_CONTROL_TYPE_PID, cid))
+        for pat_pid in (_UIA_INVOKE_PID, _UIA_TOGGLE_PID, _UIA_SELECTION_ITEM_PID, _UIA_EXPAND_COLLAPSE_PID):
+            cond_ct = ui.CreateOrCondition(cond_ct, ui.CreatePropertyCondition(pat_pid, True))
+        cond_vis = ui.CreateAndCondition(
+            ui.CreatePropertyCondition(_UIA_IS_OFFSCREEN_PID, False),
+            ui.CreatePropertyCondition(_UIA_IS_ENABLED_PID, True),
+        )
+        full_cond = ui.CreateAndCondition(cond_ct, cond_vis)
+
+        cache = ui.CreateCacheRequest()
+        for pid in (
+            _UIA_BOUNDING_RECT_PID,
+            _UIA_PROCESS_ID_PID,
+            _UIA_CONTROL_TYPE_PID,
+            _UIA_NAME_PID,
+            _UIA_IS_ENABLED_PID,
+            _UIA_IS_OFFSCREEN_PID,
+            _UIA_INVOKE_PID,
+            _UIA_SELECTION_ITEM_PID,
+            _UIA_TOGGLE_PID,
+            _UIA_EXPAND_COLLAPSE_PID,
+        ):
+            cache.AddProperty(pid)
+
+        pad = 40
+        padded_clip = (
+            (clip_rect[0] - pad, clip_rect[1] - pad, clip_rect[2] + pad, clip_rect[3] + pad)
+            if clip_rect is not None
+            else None
+        )
+        raw_items: list[tuple[str, str, int, int, int, int]] = []
+        pattern_flags: dict[tuple[int, int, int, int, str], bool] = {}
+        any_ok = False
+
+        for win in windows[:3]:
+            if (time.perf_counter() - t0) > 0.55:
+                break
+            try:
+                arr = win.Element.FindAllBuildCache(_TREE_SCOPE_DESCENDANTS, full_cond, cache)
+            except Exception as exc:
+                logger.debug("FindAllBuildCache skipped on window: %s", exc)
+                continue
+            any_ok = True
+            count = arr.Length if arr else 0
+            for i in range(count):
+                try:
+                    el = arr.GetElement(i)
+                    if int(el.CachedProcessId) == self._own_pid:
+                        continue
+                    br = el.CachedBoundingRectangle
+                    l, t, r, b = int(br.left), int(br.top), int(br.right), int(br.bottom)
+                    w, h = r - l, b - t
+                    if w < 8 or h < 8 or w > 1200 or h > 500:
+                        continue
+                    if padded_clip is not None:
+                        if not _rects_intersect((l, t, r, b), padded_clip):
+                            continue
+                    elif not _circle_intersects_rect(cx, cy, radius + pad, l, t, r, b):
+                        continue
+
+                    ct_id = int(el.CachedControlType)
+                    name = (el.CachedName or "").strip()
+                    has_pat = bool(
+                        el.GetCachedPropertyValue(_UIA_INVOKE_PID)
+                        or el.GetCachedPropertyValue(_UIA_SELECTION_ITEM_PID)
+                        or el.GetCachedPropertyValue(_UIA_TOGGLE_PID)
+                        or el.GetCachedPropertyValue(_UIA_EXPAND_COLLAPSE_PID)
+                    )
+                    ctype = _INTERACTIVE_CONTROL_TYPES.get(ct_id)
+                    if ctype is None:
+                        # Pattern-only non-standard controls (e.g. web role="button" divs)
+                        # must expose an explicit pattern + label and not be huge panes.
+                        if not has_pat or not name or (w > 600 and h > 120):
+                            continue
+                        ctype = _CONTROL_TYPE_NAMES.get(ct_id, "Element")
+
+                    raw_items.append((name, ctype, l, t, r, b))
+                    prev = pattern_flags.get((l, t, r, b, ctype), False)
+                    pattern_flags[(l, t, r, b, ctype)] = prev or has_pat
+                except Exception:
+                    continue
+        return raw_items, pattern_flags, any_ok
+
+    def _scan_circle_uia(
+        self,
+        auto,
+        cx: float,
+        cy: float,
+        radius: float,
+        max_elements: int,
+        clip_rect: tuple[int, int, int, int] | None = None,
+    ) -> list[DetectedElement]:
+        t0 = time.perf_counter()
+        offsets = self._probe_offsets(cx, cy, radius, clip_rect)
+
+        if clip_rect is not None:
+            def in_region(l: int, t: int, r: int, b: int) -> bool:
+                return _rects_intersect((l, t, r, b), clip_rect)
+        else:
+            def in_region(l: int, t: int, r: int, b: int) -> bool:
+                return _circle_intersects_rect(cx, cy, radius, l, t, r, b)
+
+        # Discover the exact top-level window(s) beneath the circle / cell (up to 3).
+        top_windows: dict[tuple[int, ...], object] = {}
+        hit_controls: list[object] = []
         for dx, dy in offsets:
-            if (time.perf_counter() - t0) > 0.22:
+            if (time.perf_counter() - t0) > 0.25:
                 break
             px, py = int(round(cx + dx)), int(round(cy + dy))
             try:
@@ -327,8 +498,79 @@ class ElementDetector:
                     continue
             except Exception:
                 continue
+            hit_controls.append(ctrl)
+            top = self._top_level_window_for(ctrl)
+            if top is not None:
+                try:
+                    rid = tuple(top.GetRuntimeId() or ())
+                    if rid and rid not in top_windows:
+                        top_windows[rid] = top
+                except Exception:
+                    pass
 
-            # Add the hit control itself (or walk up 1-2 parents to find interactive ancestor).
+        # Fast path: single batched FindAllBuildCache per discovered top-level window.
+        if top_windows:
+            try:
+                raw_items, pattern_flags, ok = self._scan_windows_batched(
+                    auto,
+                    list(top_windows.values()),
+                    cx,
+                    cy,
+                    radius,
+                    clip_rect,
+                    t0,
+                )
+                if ok:
+                    return _dedupe_and_sort(
+                        raw_items,
+                        cx,
+                        cy,
+                        max_elements=max_elements,
+                        pattern_flags=pattern_flags,
+                        region_filter=in_region,
+                    )
+            except Exception as exc:
+                logger.debug("Batched UIA scan fell back to local BFS: %s", exc)
+
+        # Fallback path: local point probing + bounded BFS for legacy apps.
+        raw_items_fb: list[tuple[str, str, int, int, int, int]] = []
+        visited_roots: dict[tuple[int, ...], object] = {}
+
+        def consider_control(ctrl) -> bool:
+            try:
+                if ctrl is None or ctrl.ProcessId == self._own_pid:
+                    return False
+                if ctrl.IsOffscreen or not ctrl.IsEnabled:
+                    return False
+                rect = ctrl.BoundingRectangle
+                if rect is None:
+                    return False
+                l, t, r, b = int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+                w, h = r - l, b - t
+                if w < 8 or h < 8 or w > 1200 or h > 500:
+                    return False
+                if not in_region(l, t, r, b):
+                    return False
+                ct_id = int(ctrl.ControlType)
+                ctype = _INTERACTIVE_CONTROL_TYPES.get(ct_id)
+                if ctype is None:
+                    name = (ctrl.Name or "").strip()
+                    if not name:
+                        return False
+                    try:
+                        if ctrl.GetInvokePattern() is None:
+                            return False
+                        ctype = ctrl.ControlTypeName.replace("Control", "") or "Element"
+                    except Exception:
+                        return False
+                else:
+                    name = (ctrl.Name or "").strip()
+                raw_items_fb.append((name, ctype, l, t, r, b))
+                return True
+            except Exception:
+                return False
+
+        for ctrl in hit_controls:
             cur = ctrl
             for _ in range(3):
                 if cur is None:
@@ -339,19 +581,13 @@ class ElementDetector:
                     cur = cur.GetParentControl()
                 except Exception:
                     break
-
-            # Save a modest local container ancestor (up to 2 levels) to discover siblings in ring.
             anc = ctrl
-            for _ in range(2):
+            for _ in range(3):
                 try:
                     parent = anc.GetParentControl()
-                    if parent is None or parent.ProcessId == self._own_pid:
+                    if parent is None or parent.ProcessId == self._own_pid or parent.ClassName == "#32769":
                         break
-                    prect = parent.BoundingRectangle
-                    if prect and (prect.right - prect.left) <= 1400 and (prect.bottom - prect.top) <= 900:
-                        anc = parent
-                    else:
-                        break
+                    anc = parent
                 except Exception:
                     break
             try:
@@ -361,27 +597,28 @@ class ElementDetector:
             except Exception:
                 pass
 
-        # BFS bounded walk inside discovered local containers to catch tiny icons/links between probes.
         nodes_checked = 0
-        max_nodes = 140
         for root in list(visited_roots.values())[:4]:
             queue = [(root, 0)]
-            while queue and nodes_checked < max_nodes and (time.perf_counter() - t0) < 0.28:
+            while queue and nodes_checked < 220 and (time.perf_counter() - t0) < 0.50:
                 node, depth = queue.pop(0)
                 nodes_checked += 1
                 try:
                     rect = node.BoundingRectangle
                     if rect is None:
                         continue
-                    if not _circle_intersects_rect(
-                        cx, cy, radius * 1.1, int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
-                    ):
+                    l, t, r, b = int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+                    if clip_rect is not None:
+                        pad = 24
+                        if not _rects_intersect((l, t, r, b), (clip_rect[0] - pad, clip_rect[1] - pad, clip_rect[2] + pad, clip_rect[3] + pad)):
+                            continue
+                    elif not _circle_intersects_rect(cx, cy, radius * 1.15, l, t, r, b):
                         continue
                     consider_control(node)
-                    if depth < 4:
-                        for child in node.GetChildren()[:40]:
+                    if depth < 5:
+                        for child in node.GetChildren()[:60]:
                             queue.append((child, depth + 1))
                 except Exception:
                     continue
 
-        return _dedupe_and_sort(raw_items, cx, cy, max_elements=max_elements)
+        return _dedupe_and_sort(raw_items_fb, cx, cy, max_elements=max_elements, region_filter=in_region)
