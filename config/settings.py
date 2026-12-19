@@ -165,8 +165,11 @@ class TrackingSettings:
 
 @dataclass
 class FilterSettings:
-    min_cutoff: float = 1.15
-    beta: float = 0.035
+    # Tuned for physical-pixel coordinates (e.g. 1920x1080 at ~30 FPS):
+    # At 15 px stationary jitter (~150 px/s filtered velocity), beta=0.005 keeps cutoff ~1.6 Hz.
+    # At 8000 px/s saccade, cutoff spikes to ~41 Hz for near-zero lag.
+    min_cutoff: float = 0.85
+    beta: float = 0.005
     d_cutoff: float = 1.0
     outlier_velocity_px_per_s: float = 7500.0
     outlier_confirm_frames: int = 2

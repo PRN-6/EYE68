@@ -283,19 +283,21 @@ class CalibrationSession:
             return self.state
 
         # COLLECTING phase: validate sample quality strictly.
-        if features is None or head_pose is None or not features.is_valid:
-            if features is not None and features.is_blinking:
-                self.rejected["blink"] += 1
-                self.last_feedback = "Blink detected — waiting..."
-            else:
-                self.rejected["invalid"] += 1
-                self.last_feedback = "Face/eyes not clearly visible"
+        if features is None or head_pose is None:
+            self.rejected["invalid"] += 1
+            self.last_feedback = "Face/eyes not clearly visible"
         elif features.is_blinking:
             self.rejected["blink"] += 1
             self.last_feedback = "Blink detected — waiting..."
+        elif features.is_occluded:
+            self.rejected["invalid"] += 1
+            self.last_feedback = "Eye occluded — keep both eyes visible"
         elif features.confidence < self.min_confidence:
             self.rejected["low_confidence"] += 1
             self.last_feedback = "Low eye confidence — adjust lighting/posture"
+        elif not features.is_valid:
+            self.rejected["invalid"] += 1
+            self.last_feedback = "Face/eyes not clearly visible"
         elif (
             head_pose.angular_speed_deg_s > self.settings.max_head_speed_deg_per_s
             or head_pose.shift_speed_per_s > self.settings.max_head_shift_per_s

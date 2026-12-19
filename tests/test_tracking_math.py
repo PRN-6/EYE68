@@ -1,0 +1,174 @@
+"""Unit tests for head pose signs, eye/iris extraction, blink hysteresis, and backend interface."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from config.settings import TrackingSettings
+from tracking.eye_tracker import LEFT_EYE_SPEC, RIGHT_EYE_SPEC, EyeTracker
+from tracking.face_tracker import FaceDetection
+from tracking.gaze_estimator import (
+    GazeBackend,
+    GazeFeatures,
+    IrisLandmarkGazeBackend,
+    create_gaze_backend,
+    register_gaze_backend,
+)
+from tracking.head_pose import HeadPoseEstimator, _rotation_to_euler_screen
+
+
+def _rot_y(deg: float) -> np.ndarray:
+    r = math.radians(deg)
+    c, s = math.cos(r), math.sin(r)
+    return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]], dtype=np.float64)
+
+
+def _rot_x(deg: float) -> np.ndarray:
+    r = math.radians(deg)
+    c, s = math.cos(r), math.sin(r)
+    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]], dtype=np.float64)
+
+
+def _rot_z(deg: float) -> np.ndarray:
+    r = math.radians(deg)
+    c, s = math.cos(r), math.sin(r)
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]], dtype=np.float64)
+
+
+def test_head_pose_euler_sign_conventions_mediapipe() -> None:
+    # Turning head to subject's right rotates +Z forward axis toward -X (image-left): _rot_y(-20).
+    yaw, pitch, roll = _rotation_to_euler_screen(_rot_y(-20.0), is_mediapipe_frame=True)
+    assert yaw > 18.0 and abs(pitch) < 1.0 and abs(roll) < 1.0
+
+    # Tilting head up rotates +Z forward axis toward +Y (up): _rot_x(-15).
+    yaw, pitch, roll = _rotation_to_euler_screen(_rot_x(-15.0), is_mediapipe_frame=True)
+    assert pitch > 13.0 and abs(yaw) < 1.0 and abs(roll) < 1.0
+
+    # Clockwise tilt (right ear down) rotates +Y up axis toward -X (image-left): _rot_z(12).
+    yaw, pitch, roll = _rotation_to_euler_screen(_rot_z(12.0), is_mediapipe_frame=True)
+    assert roll > 10.0 and abs(yaw) < 1.0 and abs(pitch) < 1.0
+
+
+def _make_synthetic_face(
+    iris_shift_x_px: float = 0.0,
+    iris_shift_y_px: float = 0.0,
+    right_ear_scale: float = 1.0,
+    left_ear_scale: float = 1.0,
+    right_width_px: float = 50.0,
+    left_width_px: float = 50.0,
+    blink_bs_left: float = 0.0,
+    blink_bs_right: float = 0.0,
+    ts: float = 1.0,
+) -> FaceDetection:
+    w, h = 1280, 720
+    lms = np.zeros((478, 3), dtype=np.float32)
+
+    def place_eye(spec: dict, cx: float, cy: float, ew: float, ear_s: float) -> None:
+        eh = ew * 0.28 * ear_s
+        if spec["side"] == "right":
+            lms[spec["outer"], :2] = (cx - ew * 0.5, cy)
+            lms[spec["inner"], :2] = (cx + ew * 0.5, cy)
+        else:
+            lms[spec["inner"], :2] = (cx - ew * 0.5, cy)
+            lms[spec["outer"], :2] = (cx + ew * 0.5, cy)
+        for u, l in spec["vert_pairs"]:
+            lms[u, :2] = (cx, cy - eh * 0.5)
+            lms[l, :2] = (cx, cy + eh * 0.5)
+        icx = cx + iris_shift_x_px
+        icy = cy + iris_shift_y_px
+        rad = ew * 0.17
+        lms[spec["iris_center"], :2] = (icx, icy)
+        rim = spec["iris_rim"]
+        lms[rim[0], :2] = (icx + rad, icy)
+        lms[rim[1], :2] = (icx, icy - rad)
+        lms[rim[2], :2] = (icx - rad, icy)
+        lms[rim[3], :2] = (icx, icy + rad)
+
+    place_eye(RIGHT_EYE_SPEC, 580.0, 340.0, right_width_px, right_ear_scale)
+    place_eye(LEFT_EYE_SPEC, 700.0, 340.0, left_width_px, left_ear_scale)
+    lms[1, :2] = (640.0, 390.0)
+    lms_norm = lms.copy()
+    lms_norm[:, 0] /= w
+    lms_norm[:, 1] /= h
+    mat = np.eye(4, dtype=np.float64)
+    mat[2, 3] = -55.0
+    return FaceDetection(
+        landmarks_norm=lms_norm,
+        landmarks_px=lms,
+        blendshapes={"eyeBlinkLeft": blink_bs_left, "eyeBlinkRight": blink_bs_right},
+        transformation_matrix=mat,
+        frame_width=w,
+        frame_height=h,
+        timestamp_sec=ts,
+        inference_ms=8.0,
+    )
+
+
+def test_eye_tracker_screen_direction_and_blink_and_fusion() -> None:
+    cfg = TrackingSettings(blink_recovery_ms=80.0)
+    hp_est = HeadPoseEstimator()
+    eye_tr = EyeTracker(cfg)
+
+    # Looking toward screen-right moves iris to image-left (negative x in unflipped camera frame).
+    f_right = _make_synthetic_face(iris_shift_x_px=-6.0, iris_shift_y_px=2.0, ts=1.0)
+    hp = hp_est.estimate(f_right)
+    res = eye_tr.update(f_right, hp)
+    assert res is not None
+    assert res.fused_u > 0.08
+    assert res.fused_v_corner > 0.02
+    assert res.confidence > 0.5
+    assert not res.is_blinking
+
+    # Blink triggers freeze and brief recovery window.
+    f_blink = _make_synthetic_face(right_ear_scale=0.35, left_ear_scale=0.35, blink_bs_left=0.85, blink_bs_right=0.85, ts=1.05)
+    rb = eye_tr.update(f_blink, hp_est.estimate(f_blink))
+    assert rb is not None and rb.is_blinking and rb.confidence == 0.0
+
+    # 30 ms later: still within 80 ms recovery cooldown.
+    f_open_soon = _make_synthetic_face(ts=1.08)
+    ro = eye_tr.update(f_open_soon, hp_est.estimate(f_open_soon))
+    assert ro is not None and ro.is_blinking
+
+    # 150 ms later: recovered cleanly.
+    f_open_later = _make_synthetic_face(ts=1.25)
+    rr = eye_tr.update(f_open_later, hp_est.estimate(f_open_later))
+    assert rr is not None and not rr.is_blinking
+
+    # Foreshortened right eye gets lower fusion weight than front-facing left eye.
+    f_asym = _make_synthetic_face(right_width_px=26.0, left_width_px=54.0, ts=1.30)
+    ra = eye_tr.update(f_asym, hp_est.estimate(f_asym))
+    assert ra is not None and ra.left_weight > ra.right_weight * 2.5
+
+
+def test_gaze_backend_pluggable_interface() -> None:
+    cfg = TrackingSettings()
+    default_backend = create_gaze_backend("iris_landmark_v1", cfg)
+    assert isinstance(default_backend, IrisLandmarkGazeBackend)
+
+    class DummyL2CSBackend(GazeBackend):
+        @property
+        def name(self) -> str:
+            return "dummy_l2cs_test"
+
+        @property
+        def feature_names(self) -> tuple[str, ...]:
+            return ("yaw", "pitch")
+
+        def estimate(self, face, head_pose, eye_result) -> GazeFeatures:
+            return GazeFeatures(
+                feature_vector=np.array([0.1, -0.2]),
+                raw_gaze_x=0.1,
+                raw_gaze_y=-0.2,
+                confidence=0.95,
+                is_valid=True,
+                is_blinking=False,
+                is_occluded=False,
+                backend_name=self.name,
+            )
+
+    register_gaze_backend("dummy_l2cs_test", lambda _s: DummyL2CSBackend())
+    b = create_gaze_backend("dummy_l2cs_test", cfg)
+    assert b.name == "dummy_l2cs_test"
+    assert b.feature_names == ("yaw", "pitch")
