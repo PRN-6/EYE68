@@ -1,20 +1,26 @@
-"""EYE68 — Phase 1: Eye-Controlled Virtual Cursor application entry point.
+"""EYE68 — Phase 1: Standalone Windows eye-controlled virtual cursor desktop app.
 
-Sets Per-Monitor V2 DPI awareness before initializing Qt, decouples capture,
-inference, calibration, overlay, and dashboard rendering, and never interferes
-with the real Windows mouse cursor.
+Sets Per-Monitor V2 DPI awareness before initializing Qt, enforces single-instance
+execution, stores settings/profiles/logs in %LOCALAPPDATA%\\EYE68, integrates with
+the Windows system tray, global emergency stop hotkey, optional per-user startup,
+and multi-monitor DPI scaling. Never interferes with the real Windows mouse cursor.
 """
 
 from __future__ import annotations
 
+import argparse
 import ctypes
+import json
 import logging
+import os
 import sys
 import time
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Any
 
-from PySide6.QtCore import QObject, Qt, QTimer
-from PySide6.QtGui import QScreen
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon, QScreen
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from calibration.accuracy_test import (
@@ -31,16 +37,18 @@ from calibration.calibrator import (
     load_profile,
     save_profile,
 )
-from camera.capture import CameraState
-from config.settings import AppSettings, ScreenInfo
-from overlay.virtual_cursor import VirtualCursorOverlay
+from camera.capture import CameraCapture, CameraState
+from config.paths import app_icon_path, is_compiled, notices_path, user_data_dir
+from config.settings import APP_VERSION, AppSettings, ScreenInfo
+from desktop.hotkey import GlobalHotkeyManager
+from desktop.single_instance import SingleInstanceGuard
+from desktop.startup import get_startup_enabled, set_startup_enabled
+from desktop.tray import Eye68TrayIcon
+from overlay.virtual_cursor import VirtualCursorOverlay, get_win32_ex_style
+from tracking.face_tracker import FaceTracker
 from tracking.pipeline import TrackingPipeline
 from ui.dashboard import DashboardWindow
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
 logger = logging.getLogger("eye68")
 
 
@@ -58,8 +66,161 @@ def _enable_dpi_awareness() -> None:
             pass
 
 
+def _configure_logging() -> Path:
+    data_dir = user_data_dir()
+    log_dir = data_dir / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / "eye68.log"
+
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+    # Avoid duplicate handlers when re-invoked in tests.
+    if not any(isinstance(h, RotatingFileHandler) for h in root.handlers):
+        fh = RotatingFileHandler(log_path, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+        fh.setFormatter(fmt)
+        root.addHandler(fh)
+
+    if sys.stderr is not None and not any(
+        type(h) is logging.StreamHandler for h in root.handlers
+    ):
+        sh = logging.StreamHandler()
+        sh.setFormatter(fmt)
+        root.addHandler(sh)
+    return log_path
+
+
+def _run_self_test(app: QApplication, output_path: str = "") -> int:
+    """Verify bundled runtime libraries, model loading, camera, tray, overlay, and data dir."""
+    import numpy as np
+    import onnxruntime as ort
+
+    settings = AppSettings.load()
+    settings.ensure_dirs()
+    results: dict[str, Any] = {
+        "version": APP_VERSION,
+        "compiled": is_compiled(),
+        "executable": sys.executable,
+        "data_dir": str(settings.data_dir),
+        "model_path": str(settings.tracking.resolved_model_path()),
+        "icon_path": str(app_icon_path()),
+        "notices_path": str(notices_path()),
+        "checks": {},
+    }
+
+    ok_all = True
+
+    def record(name: str, ok: bool, detail: Any) -> None:
+        nonlocal ok_all
+        results["checks"][name] = {"ok": bool(ok), "detail": detail}
+        if not ok:
+            ok_all = False
+
+    # 1. Data directory write check (%LOCALAPPDATA%\EYE68).
+    try:
+        probe = settings.data_dir / ".selftest_write"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        record("data_dir_writable", True, str(settings.data_dir))
+    except Exception as exc:
+        record("data_dir_writable", False, str(exc))
+
+    # 2. Assets & notices check.
+    record("icon_present", app_icon_path().is_file(), str(app_icon_path()))
+    record("notices_present", notices_path().is_file(), str(notices_path()))
+
+    # 3. ONNX Runtime compatibility check.
+    try:
+        providers = ort.get_available_providers()
+        record("onnxruntime", True, {"version": ort.__version__, "providers": providers})
+    except Exception as exc:
+        record("onnxruntime", False, str(exc))
+
+    # 4. MediaPipe Face Landmarker model loading & inference check.
+    try:
+        model_p = settings.tracking.resolved_model_path()
+        tracker = FaceTracker(settings.tracking)
+        blank = np.full((480, 640, 3), 120, dtype=np.uint8)
+        tracker.detect(blank, 1.0)
+        tracker.close()
+        record("mediapipe_model", True, {"path": str(model_p), "size_bytes": model_p.stat().st_size})
+    except Exception as exc:
+        record("mediapipe_model", False, str(exc))
+
+    # 5. Transparent click-through virtual cursor overlay + Win32 style check.
+    try:
+        screen = ScreenInfo.from_qscreen(app.primaryScreen())
+        overlay = VirtualCursorOverlay(settings.overlay, screen)
+        overlay.update_cursor_physical(
+            screen.physical_width * 0.5,
+            screen.physical_height * 0.5,
+            fade_opacity=1.0,
+            is_frozen=False,
+        )
+        app.processEvents()
+        styles_ok = True
+        ex_style = 0
+        if sys.platform == "win32":
+            import win32con
+
+            ex_style = get_win32_ex_style(int(overlay.winId()))
+            required = (
+                win32con.WS_EX_LAYERED
+                | win32con.WS_EX_TRANSPARENT
+                | win32con.WS_EX_TOPMOST
+                | win32con.WS_EX_TOOLWINDOW
+                | win32con.WS_EX_NOACTIVATE
+            )
+            styles_ok = (ex_style & required) == required and not (ex_style & win32con.WS_EX_APPWINDOW)
+        overlay.hide()
+        overlay.deleteLater()
+        record("virtual_cursor_overlay", styles_ok, {"ex_style": hex(ex_style), "screen": screen.to_dict()})
+    except Exception as exc:
+        record("virtual_cursor_overlay", False, str(exc))
+
+    # 6. System tray creation check.
+    try:
+        tray = Eye68TrayIcon()
+        avail = tray.is_available
+        tray.show()
+        app.processEvents()
+        tray.hide()
+        record("system_tray", True, {"available": avail})
+    except Exception as exc:
+        record("system_tray", False, str(exc))
+
+    # 7. Webcam capture check (non-fatal if VM has no physical webcam).
+    try:
+        cap = CameraCapture(settings.camera)
+        cap.start()
+        deadline = time.perf_counter() + 3.5
+        got = None
+        while time.perf_counter() < deadline:
+            got = cap.get_latest_frame()
+            if got is not None:
+                break
+            time.sleep(0.05)
+        info = cap.active_device_info
+        cap.stop()
+        results["checks"]["webcam"] = {
+            "ok": got is not None,
+            "detail": info if got is not None else "No webcam frame received (may be absent in headless VM)",
+        }
+    except Exception as exc:
+        results["checks"]["webcam"] = {"ok": False, "detail": str(exc)}
+
+    results["all_required_passed"] = ok_all
+    target = Path(output_path) if output_path else (settings.reports_dir / "selftest.json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    if sys.stdout is not None:
+        print(json.dumps(results, indent=2))
+    return 0 if ok_all else 2
+
+
 class Eye68Controller(QObject):
-    """Coordinates pipeline, virtual cursor overlay, calibration, accuracy test, and UI."""
+    """Coordinates pipeline, overlay, tray, global hotkey, multi-monitor, and dashboard."""
 
     def __init__(self, app: QApplication) -> None:
         super().__init__()
@@ -67,9 +228,14 @@ class Eye68Controller(QObject):
         self.settings = AppSettings.load()
         self.settings.ensure_dirs()
 
-        self.qscreen: QScreen = app.primaryScreen()
+        # Sync startup checkbox with actual HKCU Run registry state (disabled by default).
+        self.settings.desktop.launch_at_startup = get_startup_enabled()
+
+        self.qscreen: QScreen = self._select_qscreen(self.settings.desktop.target_monitor_name)
         self.screen_info = ScreenInfo.from_qscreen(self.qscreen)
-        self.qscreen.geometryChanged.connect(self._on_screen_changed)
+        self._connect_screen_signals(self.qscreen)
+        self.app.screenAdded.connect(self._on_screens_changed)
+        self.app.screenRemoved.connect(self._on_screens_changed)
 
         self.pipeline = TrackingPipeline(
             settings=self.settings,
@@ -78,21 +244,82 @@ class Eye68Controller(QObject):
         )
         self.overlay = VirtualCursorOverlay(self.settings.overlay, self.screen_info)
         self.dashboard = DashboardWindow(self.settings, self.screen_info)
+        self.tray = Eye68TrayIcon(self)
+        self.hotkey = GlobalHotkeyManager(self._on_emergency_hotkey)
 
         self._cal_window: CalibrationWindow | None = None
         self._acc_window: AccuracyTestWindow | None = None
         self._last_frame_id = -1
         self._last_camera_state = CameraState.STOPPED
+        self._is_shutting_down = False
 
+        self._refresh_monitors_ui()
         self._load_active_profile()
         self._wire_signals()
+        self._register_emergency_hotkey(self.settings.desktop.emergency_hotkey)
+
+        self.tray.show()
 
         # 60 Hz UI poll reads only the latest TrackingSnapshot (zero queue accumulation).
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(16)
         self._poll_timer.timeout.connect(self._on_tick)
 
+    def _select_qscreen(self, monitor_name: str) -> QScreen:
+        screens = self.app.screens()
+        if monitor_name:
+            for sc in screens:
+                if sc.name() == monitor_name:
+                    return sc
+        primary = self.app.primaryScreen()
+        return primary if primary is not None else screens[0]
+
+    def _connect_screen_signals(self, screen: QScreen) -> None:
+        try:
+            screen.geometryChanged.connect(self._on_active_screen_geometry_changed)
+            screen.logicalDotsPerInchChanged.connect(self._on_active_screen_geometry_changed)
+        except Exception:
+            pass
+
+    def _disconnect_screen_signals(self, screen: QScreen) -> None:
+        try:
+            screen.geometryChanged.disconnect(self._on_active_screen_geometry_changed)
+            screen.logicalDotsPerInchChanged.disconnect(self._on_active_screen_geometry_changed)
+        except Exception:
+            pass
+
+    def _refresh_monitors_ui(self) -> None:
+        infos = [ScreenInfo.from_qscreen(sc) for sc in self.app.screens()]
+        self.dashboard.refresh_monitors(infos, self.settings.desktop.target_monitor_name)
+
+    def _on_screens_changed(self, *_: object) -> None:
+        self._switch_active_screen(self.settings.desktop.target_monitor_name)
+        self._refresh_monitors_ui()
+
+    def _switch_active_screen(self, monitor_name: str) -> None:
+        new_sc = self._select_qscreen(monitor_name)
+        if new_sc is not self.qscreen:
+            self._disconnect_screen_signals(self.qscreen)
+            self.qscreen = new_sc
+            self._connect_screen_signals(self.qscreen)
+        self._on_active_screen_geometry_changed()
+
+    def _on_active_screen_geometry_changed(self, *_: object) -> None:
+        self.screen_info = ScreenInfo.from_qscreen(self.qscreen)
+        self.pipeline.set_screen(self.screen_info)
+        self.overlay.update_settings(self.settings.overlay, self.screen_info)
+        self.dashboard.set_screen_info(self.screen_info)
+
+    def _on_monitor_changed(self, monitor_name: str) -> None:
+        self.settings.desktop.target_monitor_name = monitor_name
+        self.settings.save()
+        self._switch_active_screen(monitor_name)
+        prof = self.pipeline.profile
+        if prof is not None:
+            self.dashboard.show_profile(prof)
+
     def _wire_signals(self) -> None:
+        # Dashboard actions.
         self.dashboard.start_requested.connect(self.start_tracking)
         self.dashboard.stop_requested.connect(self.stop_tracking)
         self.dashboard.calibrate_requested.connect(self.start_calibration)
@@ -101,14 +328,77 @@ class Eye68Controller(QObject):
         self.dashboard.camera_changed.connect(self._on_camera_changed)
         self.dashboard.profile_selected.connect(self._on_profile_selected)
         self.dashboard.profile_deleted.connect(self._on_profile_deleted)
+        self.dashboard.monitor_changed.connect(self._on_monitor_changed)
+        self.dashboard.startup_toggled.connect(self._on_startup_toggled)
+        self.dashboard.hotkey_apply_requested.connect(self._on_hotkey_apply)
+        self.dashboard.open_data_dir_requested.connect(self._open_data_dir)
+        self.dashboard.minimize_to_tray_notified.connect(
+            lambda: self.tray.notify("EYE68 is still running", "Minimized to the system tray. Right-click the icon to exit.")
+        )
         self.dashboard.settings_changed.connect(self._on_settings_changed)
+
+        # System tray actions.
+        self.tray.show_dashboard_requested.connect(self.dashboard.restore_and_focus)
+        self.tray.start_tracking_requested.connect(self.start_tracking)
+        self.tray.stop_tracking_requested.connect(self.stop_tracking)
+        self.tray.calibrate_requested.connect(self._tray_calibrate)
+        self.tray.settings_requested.connect(self.dashboard.show_settings_tab)
+        self.tray.toggle_overlay_requested.connect(self._tray_toggle_overlay)
+        self.tray.exit_requested.connect(self.exit_app)
+
         self.app.aboutToQuit.connect(self.shutdown)
 
-    def _on_screen_changed(self, *_: object) -> None:
-        self.screen_info = ScreenInfo.from_qscreen(self.qscreen)
-        self.pipeline.set_screen(self.screen_info)
-        self.overlay.update_settings(self.settings.overlay, self.screen_info)
-        self.dashboard.screen = self.screen_info
+    def _register_emergency_hotkey(self, combo: str) -> None:
+        ok, msg = self.hotkey.register(combo)
+        self.dashboard.set_hotkey_status(msg, ok=ok)
+        if not ok:
+            logger.warning("Emergency hotkey registration failed: %s", msg)
+
+    def _on_hotkey_apply(self, combo: str) -> None:
+        ok, msg = self.hotkey.register(combo)
+        self.dashboard.set_hotkey_status(msg, ok=ok)
+        if ok:
+            self.settings.desktop.emergency_hotkey = combo
+            self.settings.save()
+
+    def _on_emergency_hotkey(self) -> None:
+        logger.info("Emergency stop hotkey triggered: disabling tracking immediately")
+        if self._cal_window is not None:
+            self._cal_window.session.cancel()
+            self._cal_window.hide()
+            self._cal_window = None
+        if self._acc_window is not None:
+            self._acc_window.session.cancel()
+            self._acc_window.hide()
+            self._acc_window = None
+        self.stop_tracking(status_label="EMERGENCY STOP")
+        self.tray.notify("EYE68 Tracking Disabled", "Stopped via emergency keyboard shortcut.")
+
+    def _on_startup_toggled(self, enabled: bool) -> None:
+        ok, msg = set_startup_enabled(enabled)
+        if ok:
+            self.settings.desktop.launch_at_startup = enabled
+            self.settings.save()
+        else:
+            self.dashboard.set_startup_checkbox(get_startup_enabled())
+            self.dashboard.show_error("Startup Setting Failed", msg)
+
+    def _open_data_dir(self) -> None:
+        self.settings.ensure_dirs()
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.settings.data_dir)))
+
+    def _tray_calibrate(self) -> None:
+        self.dashboard.restore_and_focus()
+        pts = int(self.settings.calibration.grid_points)
+        name = self.settings.calibration.active_profile_name or "default"
+        self.start_calibration(pts, name)
+
+    def _tray_toggle_overlay(self) -> None:
+        new_state = not self.settings.overlay.enabled
+        self.dashboard.btn_overlay.setChecked(new_state)
+        self.dashboard.btn_overlay.setText("Hide Virtual Cursor" if new_state else "Show Virtual Cursor")
+        self._on_overlay_toggled(new_state)
+        self.settings.save()
 
     def _on_camera_state(self, state: CameraState, _message: str) -> None:
         self._last_camera_state = state
@@ -128,28 +418,34 @@ class Eye68Controller(QObject):
             logger.warning("Failed loading profile '%s': %s", name, exc)
             self.dashboard.show_profile(None)
 
-    def show(self) -> None:
-        self.dashboard.show()
+    def show(self, start_minimized: bool = False) -> None:
+        if start_minimized and self.tray.is_available:
+            self.dashboard.hide()
+            self.tray.notify("EYE68 started", "Running in the system tray.")
+        else:
+            self.dashboard.show()
 
     def start_tracking(self) -> None:
-        model_path = Path(self.settings.tracking.model_path)
+        model_path = self.settings.tracking.resolved_model_path()
         if not model_path.is_file():
             self.dashboard.show_error(
                 "Missing Face Landmarker Model",
                 f"Model file not found:\n{model_path}\n\n"
-                "Run setup_windows.ps1 to download face_landmarker.task for offline use.",
+                "Re-run setup.bat (or setup_windows.ps1) to install face_landmarker.task for offline use.",
             )
             return
         self._last_frame_id = -1
         self.pipeline.start()
         self._poll_timer.start()
         self.dashboard.set_running_state(True, "TRACKING")
+        self.tray.set_running(True, "Tracking")
 
-    def stop_tracking(self) -> None:
+    def stop_tracking(self, status_label: str = "STOPPED") -> None:
         self._poll_timer.stop()
         self.pipeline.stop()
         self.overlay.hide()
-        self.dashboard.set_running_state(False, "STOPPED")
+        self.dashboard.set_running_state(False, status_label)
+        self.tray.set_running(False, status_label.title())
 
     def start_calibration(self, grid_points: int, profile_name: str) -> None:
         if not self.pipeline.is_running:
@@ -286,12 +582,13 @@ class Eye68Controller(QObject):
     def _on_tick(self) -> None:
         err = self.pipeline.last_error
         if err:
-            self.stop_tracking()
+            self.stop_tracking("ERROR")
             self.dashboard.show_error("Tracking Error", err)
             return
 
         if self._last_camera_state in (CameraState.RECONNECTING, CameraState.ERROR):
             self.dashboard.set_running_state(True, self._last_camera_state.value.upper())
+            self.tray.set_running(True, self._last_camera_state.value.title())
         elif self.pipeline.is_running:
             self.dashboard.set_running_state(True, "TRACKING")
 
@@ -303,6 +600,8 @@ class Eye68Controller(QObject):
         if is_new_frame:
             self._last_frame_id = snap.frame_id
             self.dashboard.update_telemetry(snap)
+            if self.pipeline.is_running:
+                self.tray.set_running(True, f"Tracking ({snap.processing_fps:.0f} FPS)")
             if self._cal_window is not None:
                 self._cal_window.feed_sample(snap.features, snap.head_pose, snap.timestamp_sec)
             if self._acc_window is not None:
@@ -310,16 +609,11 @@ class Eye68Controller(QObject):
                 valid = bool(snap.features is not None and snap.features.is_valid and filt_xy is not None)
                 self._acc_window.feed_sample(snap.raw_px, filt_xy, snap.latency_ms, valid, snap.timestamp_sec)
 
-        # Suppress floating cursor overlay while fullscreen calibration or accuracy test is open.
         if self._cal_window is not None or self._acc_window is not None:
             self.overlay.hide()
             return
 
-        if is_new_frame:
-            stab = snap.stabilized
-        else:
-            stab = self.pipeline.tick_fade(time.perf_counter())
-
+        stab = snap.stabilized if is_new_frame else self.pipeline.tick_fade(time.perf_counter())
         self.overlay.update_cursor_physical(
             phys_x=stab.x,
             phys_y=stab.y,
@@ -327,8 +621,18 @@ class Eye68Controller(QObject):
             is_frozen=stab.is_frozen,
         )
 
+    def exit_app(self) -> None:
+        self.dashboard.allow_close()
+        self.shutdown()
+        self.app.quit()
+
     def shutdown(self) -> None:
+        if self._is_shutting_down:
+            return
+        self._is_shutting_down = True
         self._poll_timer.stop()
+        self.hotkey.unregister()
+        self.tray.hide()
         if self._cal_window is not None:
             self._cal_window.close()
         if self._acc_window is not None:
@@ -338,14 +642,44 @@ class Eye68Controller(QObject):
         self.settings.save()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="EYE68 — Eye-Controlled Virtual Cursor")
+    parser.add_argument("--minimized", action="store_true", help="Start minimized to the system tray.")
+    parser.add_argument("--self-test", action="store_true", help="Run standalone runtime verification and exit.")
+    parser.add_argument("--self-test-out", type=str, default="", help="Optional JSON output path for --self-test.")
+    args, qt_args = parser.parse_known_args(argv)
+
     _enable_dpi_awareness()
+    log_path = _configure_logging()
+    logger.info("Starting EYE68 v%s (compiled=%s, log=%s)", APP_VERSION, is_compiled(), log_path)
+
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
-    app = QApplication(sys.argv)
+    app = QApplication([sys.argv[0], *qt_args])
     app.setApplicationName("EYE68")
+    app.setApplicationVersion(APP_VERSION)
+    app.setQuitOnLastWindowClosed(False)
+    icon_file = app_icon_path()
+    if icon_file.is_file():
+        app.setWindowIcon(QIcon(str(icon_file)))
+
+    if args.self_test:
+        return _run_self_test(app, output_path=args.self_test_out)
+
+    guard = SingleInstanceGuard()
+    if not guard.try_acquire():
+        logger.info("Another EYE68 instance is already running; requesting focus and exiting.")
+        guard.notify_existing()
+        return 0
+
     controller = Eye68Controller(app)
-    controller.show()
-    return app.exec()
+    guard.set_activate_callback(controller.dashboard.restore_and_focus)
+    start_min = args.minimized or controller.settings.desktop.start_minimized
+    controller.show(start_minimized=start_min)
+    try:
+        return app.exec()
+    finally:
+        controller.shutdown()
+        guard.release()
 
 
 if __name__ == "__main__":

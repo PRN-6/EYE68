@@ -10,7 +10,7 @@ from typing import Any
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPixmap
+from PySide6.QtGui import QCloseEvent, QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -36,7 +37,8 @@ from PySide6.QtWidgets import (
 from calibration.accuracy_test import AccuracyReport
 from calibration.calibrator import CalibrationProfile, list_profiles
 from camera.capture import detect_cameras
-from config.settings import AppSettings, ScreenInfo
+from config.paths import app_icon_path
+from config.settings import APP_VERSION, AppSettings, ScreenInfo
 from tracking.pipeline import TrackingSnapshot
 
 logger = logging.getLogger(__name__)
@@ -260,6 +262,11 @@ class DashboardWindow(QMainWindow):
     camera_changed = Signal(int)
     profile_selected = Signal(str)
     profile_deleted = Signal(str)
+    monitor_changed = Signal(str)
+    startup_toggled = Signal(bool)
+    hotkey_apply_requested = Signal(str)
+    open_data_dir_requested = Signal()
+    minimize_to_tray_notified = Signal()
     settings_changed = Signal()
 
     def __init__(self, settings: AppSettings, screen: ScreenInfo) -> None:
@@ -268,9 +275,14 @@ class DashboardWindow(QMainWindow):
         self.screen = screen
         self._last_preview_ts = 0.0
         self._is_running = False
+        self._force_close = False
+        self._notified_tray_once = False
 
-        self.setWindowTitle("EYE68 — Phase 1: Eye-Controlled Virtual Cursor")
-        self.resize(1120, 720)
+        self.setWindowTitle(f"EYE68 v{APP_VERSION} — Eye-Controlled Virtual Cursor")
+        icon_file = app_icon_path()
+        if icon_file.is_file():
+            self.setWindowIcon(QIcon(str(icon_file)))
+        self.resize(1140, 740)
         self.setMinimumSize(940, 620)
         self.setStyleSheet(_STYLESHEET)
 
@@ -289,14 +301,11 @@ class DashboardWindow(QMainWindow):
         header = QHBoxLayout()
         title = QLabel("EYE68")
         title.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {ACCENT_HEX}; letter-spacing: 2px;")
-        subtitle = QLabel(
-            f"Phase 1 Virtual Cursor  •  {self.screen.physical_width}x{self.screen.physical_height} "
-            f"@ {int(round(self.screen.device_pixel_ratio * 100))}% DPI"
-        )
-        subtitle.setStyleSheet("color: #8E99A8; font-size: 12px;")
+        self.lbl_screen_subtitle = QLabel(self._format_screen_subtitle())
+        self.lbl_screen_subtitle.setStyleSheet("color: #8E99A8; font-size: 12px;")
         header.addWidget(title)
         header.addSpacing(8)
-        header.addWidget(subtitle)
+        header.addWidget(self.lbl_screen_subtitle)
         header.addStretch(1)
 
         self.status_chip = QLabel("STOPPED")
@@ -397,9 +406,9 @@ class DashboardWindow(QMainWindow):
         ctrl_layout.addWidget(self.btn_accuracy, 1, 3)
         left_col.addWidget(ctrl_group)
 
-        # RIGHT: Tabs for Telemetry & Tuning.
-        tabs = QTabWidget()
-        body.addWidget(tabs, stretch=2)
+        # RIGHT: Tabs for Telemetry & Settings.
+        self.tabs = QTabWidget()
+        body.addWidget(self.tabs, stretch=2)
 
         # Tab 1: Live telemetry + calibration comparison.
         tab_tel = QWidget()
@@ -465,12 +474,13 @@ class DashboardWindow(QMainWindow):
         cl.addWidget(self.lbl_acc_summary)
         tel_layout.addWidget(cal_group)
         tel_layout.addStretch(1)
-        tabs.addTab(tab_tel, "Telemetry")
+        self.tabs.addTab(tab_tel, "Telemetry")
 
-        # Tab 2: Smoothing & Overlay tuning.
+        # Tab 2: Smoothing, Overlay & Windows Desktop Settings.
         tab_tune = QWidget()
         tune_layout = QVBoxLayout(tab_tune)
         tune_layout.setContentsMargins(8, 8, 8, 8)
+        tune_layout.setSpacing(8)
 
         flt_group = QGroupBox("One Euro Filter & Stabilization")
         ff = QFormLayout(flt_group)
@@ -504,6 +514,43 @@ class DashboardWindow(QMainWindow):
         of.addRow("Glow intensity:", self.spn_glow)
         tune_layout.addWidget(ov_group)
 
+        desk_group = QGroupBox("Windows Desktop Integration")
+        df = QFormLayout(desk_group)
+        self.cmb_monitor = QComboBox()
+        self.cmb_monitor.currentIndexChanged.connect(self._on_monitor_combo)
+        df.addRow("Display:", self.cmb_monitor)
+
+        hk_row = QHBoxLayout()
+        self.edt_hotkey = QLineEdit(self.settings.desktop.emergency_hotkey)
+        self.edt_hotkey.setPlaceholderText("e.g. Ctrl+Alt+Shift+E")
+        self.btn_apply_hotkey = QPushButton("Apply")
+        self.btn_apply_hotkey.clicked.connect(lambda: self.hotkey_apply_requested.emit(self.edt_hotkey.text().strip()))
+        hk_row.addWidget(self.edt_hotkey, stretch=1)
+        hk_row.addWidget(self.btn_apply_hotkey)
+        df.addRow("Emergency Stop:", hk_row)
+
+        self.lbl_hotkey_status = QLabel("Hotkey status: initializing...")
+        self.lbl_hotkey_status.setStyleSheet("color: #9BA5B4; font-size: 11px;")
+        df.addRow("", self.lbl_hotkey_status)
+
+        self.chk_min_to_tray = QCheckBox("Minimize to system tray when closed")
+        self.chk_min_to_tray.setChecked(self.settings.desktop.minimize_to_tray)
+        self.chk_min_to_tray.toggled.connect(self._on_tuning_changed)
+        self.chk_start_min = QCheckBox("Start minimized to system tray")
+        self.chk_start_min.setChecked(self.settings.desktop.start_minimized)
+        self.chk_start_min.toggled.connect(self._on_tuning_changed)
+        self.chk_startup = QCheckBox("Launch at Windows startup (per-user)")
+        self.chk_startup.setChecked(self.settings.desktop.launch_at_startup)
+        self.chk_startup.toggled.connect(self.startup_toggled.emit)
+        df.addRow("", self.chk_min_to_tray)
+        df.addRow("", self.chk_start_min)
+        df.addRow("", self.chk_startup)
+
+        self.btn_open_data = QPushButton("Open Data Folder (%LOCALAPPDATA%\\EYE68)")
+        self.btn_open_data.clicked.connect(self.open_data_dir_requested.emit)
+        df.addRow("", self.btn_open_data)
+        tune_layout.addWidget(desk_group)
+
         note = QLabel(
             "Phase 1 safety guarantee: EYE68 never moves, replaces, hides, or clicks the real Windows mouse cursor."
         )
@@ -511,7 +558,7 @@ class DashboardWindow(QMainWindow):
         note.setStyleSheet("color: #7E8A9B; font-size: 11px; padding: 4px;")
         tune_layout.addWidget(note)
         tune_layout.addStretch(1)
-        tabs.addTab(tab_tune, "Smoothing & Cursor")
+        self.tabs.addTab(tab_tune, "Settings")
 
     def _mono_label(self, text: str) -> QLabel:
         lbl = QLabel(text)
@@ -734,7 +781,69 @@ class DashboardWindow(QMainWindow):
         self.settings.overlay.radius_px = int(self.spn_cursor_radius.value())
         self.settings.overlay.opacity = float(self.spn_cursor_opacity.value())
         self.settings.overlay.glow_intensity = float(self.spn_glow.value())
+        self.settings.desktop.minimize_to_tray = self.chk_min_to_tray.isChecked()
+        self.settings.desktop.start_minimized = self.chk_start_min.isChecked()
         self.settings_changed.emit()
+
+    def _format_screen_subtitle(self) -> str:
+        return (
+            f"Phase 1 Virtual Cursor  •  {self.screen.physical_width}x{self.screen.physical_height} "
+            f"@ {int(round(self.screen.device_pixel_ratio * 100))}% DPI ({self.screen.name})"
+        )
+
+    def set_screen_info(self, screen: ScreenInfo) -> None:
+        self.screen = screen
+        self.lbl_screen_subtitle.setText(self._format_screen_subtitle())
+
+    def refresh_monitors(self, monitors: list[ScreenInfo], selected_name: str) -> None:
+        self.cmb_monitor.blockSignals(True)
+        self.cmb_monitor.clear()
+        self.cmb_monitor.addItem("Primary monitor", "")
+        for m in monitors:
+            self.cmb_monitor.addItem(
+                f"{m.name} ({m.physical_width}x{m.physical_height} @ {int(round(m.device_pixel_ratio * 100))}%)",
+                m.name,
+            )
+        idx = self.cmb_monitor.findData(selected_name or "")
+        self.cmb_monitor.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cmb_monitor.blockSignals(False)
+
+    def _on_monitor_combo(self) -> None:
+        name = str(self.cmb_monitor.currentData() or "")
+        self.monitor_changed.emit(name)
+
+    def set_hotkey_status(self, message: str, ok: bool = True) -> None:
+        color = "#9AE66E" if ok else "#FF8A65"
+        self.lbl_hotkey_status.setText(message)
+        self.lbl_hotkey_status.setStyleSheet(f"color: {color}; font-size: 11px;")
+
+    def set_startup_checkbox(self, enabled: bool) -> None:
+        self.chk_startup.blockSignals(True)
+        self.chk_startup.setChecked(enabled)
+        self.chk_startup.blockSignals(False)
+
+    def show_settings_tab(self) -> None:
+        self.tabs.setCurrentIndex(1)
+        self.restore_and_focus()
+
+    def restore_and_focus(self) -> None:
+        self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def allow_close(self) -> None:
+        self._force_close = True
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if not self._force_close and self.settings.desktop.minimize_to_tray:
+            event.ignore()
+            self.hide()
+            if not self._notified_tray_once:
+                self._notified_tray_once = True
+                self.minimize_to_tray_notified.emit()
+            return
+        super().closeEvent(event)
 
     def show_error(self, title: str, message: str) -> None:
         QMessageBox.warning(self, title, message)

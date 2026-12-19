@@ -1,0 +1,66 @@
+name: Windows Release Build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      builder:
+        description: "Packager mode (auto, nuitka, pyinstaller)"
+        required: false
+        default: "auto"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Create venv and install dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+          .\.venv\Scripts\python.exe -m pip install "nuitka>=2.5" ordered-set zstandard "pyinstaller>=6.10" "pillow>=10.0" "onnxruntime>=1.18"
+
+      - name: Fetch offline MediaPipe model and generate icon
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path models | Out-Null
+          Invoke-WebRequest -Uri "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task" -OutFile "models\face_landmarker.task" -UseBasicParsing
+          .\.venv\Scripts\python.exe assets\make_icon.py
+
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -m pytest -v
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+
+      - name: Build standalone executable and installer
+        shell: cmd
+        run: |
+          build.bat ${{ github.event.inputs.builder || 'auto' }}
+
+      - name: Upload installer and self-test report
+        uses: actions/upload-artifact@v4
+        with:
+          name: EYE68-Windows-x64
+          path: |
+            dist\EYE68-Setup-x64.exe
+            dist\selftest.json
+          if-no-files-found: error

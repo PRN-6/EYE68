@@ -243,8 +243,8 @@ def main() -> int:
         "synthetic": [],
     }
 
-    if not Path(settings.tracking.model_path).is_file():
-        print(f"ERROR: Model missing at {settings.tracking.model_path}")
+    if not settings.tracking.resolved_model_path().is_file():
+        print(f"ERROR: Model missing at {settings.tracking.resolved_model_path()}")
         return 1
 
     if not args.no_camera:

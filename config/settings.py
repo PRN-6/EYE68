@@ -3,28 +3,30 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
 
+from config.paths import default_model_path as _resolve_default_model_path
+from config.paths import user_data_dir as _resolve_user_data_dir
+
+APP_VERSION = "0.1.0"
+
+
 def project_root() -> Path:
-    """Return the root directory of the EYE68 repository."""
+    """Return the root directory of the EYE68 repository or bundle."""
     return Path(__file__).resolve().parent.parent
 
 
 def default_data_dir() -> Path:
-    """Return the local directory used to store config, profiles, and reports."""
-    env_dir = os.environ.get("EYE68_DATA_DIR")
-    if env_dir:
-        return Path(env_dir)
-    return project_root() / "data"
+    """Return the writable per-user data directory (%LOCALAPPDATA%\\EYE68 on Windows)."""
+    return _resolve_user_data_dir()
 
 
 def default_model_path() -> Path:
-    """Return the default offline MediaPipe Face Landmarker model path."""
-    return project_root() / "models" / "face_landmarker.task"
+    """Return the bundled offline MediaPipe Face Landmarker model path."""
+    return _resolve_default_model_path()
 
 
 @dataclass(frozen=True)
@@ -148,7 +150,9 @@ class CameraSettings:
 
 @dataclass
 class TrackingSettings:
-    model_path: str = field(default_factory=lambda: str(default_model_path()))
+    # Empty means resolve dynamically via config.paths.default_model_path() so dev and
+    # compiled installs never retain stale paths across upgrades or folder moves.
+    model_path: str = ""
     min_face_detection_confidence: float = 0.5
     min_face_presence_confidence: float = 0.5
     min_tracking_confidence: float = 0.5
@@ -161,6 +165,9 @@ class TrackingSettings:
     max_head_yaw_deg: float = 38.0
     max_head_pitch_deg: float = 30.0
     use_pose_compensation: bool = True
+
+    def resolved_model_path(self) -> Path:
+        return Path(self.model_path) if self.model_path else default_model_path()
 
 
 @dataclass
@@ -220,6 +227,15 @@ class DashboardSettings:
 
 
 @dataclass
+class DesktopSettings:
+    minimize_to_tray: bool = True
+    start_minimized: bool = False
+    launch_at_startup: bool = False  # Disabled by default; per-user HKCU Run key only.
+    emergency_hotkey: str = "Ctrl+Alt+Shift+E"
+    target_monitor_name: str = ""  # Empty means primary monitor.
+
+
+@dataclass
 class AppSettings:
     camera: CameraSettings = field(default_factory=CameraSettings)
     tracking: TrackingSettings = field(default_factory=TrackingSettings)
@@ -227,6 +243,7 @@ class AppSettings:
     calibration: CalibrationSettings = field(default_factory=CalibrationSettings)
     overlay: OverlaySettings = field(default_factory=OverlaySettings)
     dashboard: DashboardSettings = field(default_factory=DashboardSettings)
+    desktop: DesktopSettings = field(default_factory=DesktopSettings)
 
     @property
     def data_dir(self) -> Path:
@@ -241,6 +258,10 @@ class AppSettings:
         return self.data_dir / "reports"
 
     @property
+    def logs_dir(self) -> Path:
+        return self.data_dir / "logs"
+
+    @property
     def settings_path(self) -> Path:
         return self.data_dir / "settings.json"
 
@@ -248,6 +269,7 @@ class AppSettings:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.profiles_dir.mkdir(parents=True, exist_ok=True)
         self.reports_dir.mkdir(parents=True, exist_ok=True)
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -276,6 +298,7 @@ class AppSettings:
             calibration=_from_dict(CalibrationSettings, raw.get("calibration", {})),
             overlay=_from_dict(OverlaySettings, raw.get("overlay", {})),
             dashboard=_from_dict(DashboardSettings, raw.get("dashboard", {})),
+            desktop=_from_dict(DesktopSettings, raw.get("desktop", {})),
         )
 
 

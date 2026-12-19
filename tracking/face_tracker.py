@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from pathlib import Path
 
 import cv2
 import mediapipe as mp
@@ -41,11 +40,11 @@ class FaceTracker:
 
     def __init__(self, settings: TrackingSettings) -> None:
         self.settings = settings
-        model_path = Path(settings.model_path)
+        model_path = settings.resolved_model_path()
         if not model_path.is_file():
             raise FileNotFoundError(
                 f"MediaPipe model not found at '{model_path}'. "
-                "Run setup_windows.ps1 to download face_landmarker.task for offline use."
+                "Re-run setup.bat (or setup_windows.ps1) to install face_landmarker.task for offline use."
             )
 
         base_options = mp_python.BaseOptions(model_asset_path=str(model_path))
