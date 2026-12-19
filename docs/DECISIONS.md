@@ -5,7 +5,7 @@ Short records explaining non-obvious design choices made in EYE68 Phase 1.
 ## ADR-001: Prefer MSMF over DirectShow on Windows
 
 - **Context:** Probing the laptop's HP Wide Vision HD Camera showed `cv2.CAP_DSHOW` delivering only `16.6 FPS` even when requesting `30 FPS`, while `cv2.CAP_MSMF` sustained `30.2–30.7 FPS` at both `640×480` and `1280×720`.
-- **Decision:** `camera/capture.py` orders backends as `("msmf", "dshow", "default")` when `backend="auto"`.
+- **Decision:** `camera/capture.py` orders backends as `("msmf", "dshow", "default")` when `backend="auto"`, and acquires the handle directly in `_acquire_capture()` without a redundant close/reopen.
 - **Consequence:** Full webcam frame rate on modern Windows 11 laptops with automatic fallback if MSMF fails on older drivers.
 
 ## ADR-002: MediaPipe Tasks API (`FaceLandmarker`) over legacy `mp.solutions`
@@ -43,3 +43,27 @@ Short records explaining non-obvious design choices made in EYE68 Phase 1.
 - **Context:** Phase 1 evaluates gaze tracking quality safely before any system-level control is introduced.
 - **Decision:** Render an independent virtual cursor and forbid all cursor movement, hiding, replacement, and click-injection APIs. Enforce this with an automated static check in `tests/test_overlay_and_safety.py`.
 - **Consequence:** Users can test EYE68 freely without risking unintended clicks or hijacking their mouse pointer.
+
+## ADR-008: Per-User Writable Data in `%LOCALAPPDATA%\EYE68`
+
+- **Context:** Compiled apps installed under per-user or protected directories cannot reliably write settings, calibration profiles, reports, or logs beside the executable.
+- **Decision:** Centralize asset vs user-data resolution in `config/paths.py`, keeping read-only bundled assets resolved across source/Nuitka/PyInstaller and storing writable state in `%LOCALAPPDATA%\EYE68` (`~/.eye68` elsewhere, overridable via `EYE68_DATA_DIR`), with `TrackingSettings.model_path` defaulting to `""` for dynamic lookup.
+- **Consequence:** Non-admin installs work cleanly, upgrades never overwrite user profiles, and relocated builds never hold stale hard-coded paths.
+
+## ADR-009: Nuitka Standalone + PyInstaller Fallback + `--self-test` Gate
+
+- **Context:** Compiling MediaPipe, OpenCV, scikit-learn, ONNX Runtime, and PySide6 into a standalone Windows bundle can hit toolchain or runtime-hook issues.
+- **Decision:** `build.bat` compiles with Nuitka standalone first, executes `dist\EYE68\EYE68.exe --self-test --self-test-out dist\selftest.json`, and automatically falls back to PyInstaller (`packaging/eye68.spec`) if Nuitka build or runtime self-test fails. Inno Setup 6 (`installer.iss`) packages the verified bundle with `PrivilegesRequired=lowest`.
+- **Consequence:** Resilient, repeatable release builds verified before packaging an installer.
+
+## ADR-010: Single-Instance Guard, System Tray & Opt-In HKCU Auto-Start
+
+- **Context:** Background desktop apps risk duplicate webcam claims when users click the desktop icon twice, and startup entries should never require admin privileges or run unexpectedly.
+- **Decision:** Guard startup with a Win32 named mutex + `QLocalServer` IPC (`ACTIVATE` wakes the existing window), minimize to a native system tray icon on close by default, and keep Windows auto-start disabled by default using only the per-user `HKCU\...\Run` key.
+- **Consequence:** Predictable Windows desktop UX with zero admin prompts and clean camera ownership.
+
+## ADR-011: Global Emergency Stop Hotkey
+
+- **Context:** Users need a reliable way to stop tracking and hide the overlay immediately even when the dashboard is minimized to the tray or another app has focus.
+- **Decision:** Register a system-wide `RegisterHotKey` shortcut (default `Ctrl+Alt+Shift+E`, modifier required) filtered via `QAbstractNativeEventFilter` in `desktop/hotkey.py`.
+- **Consequence:** Instant keyboard kill-switch without installing low-level keyboard hooks.
