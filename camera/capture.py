@@ -323,14 +323,17 @@ class CameraCapture:
                 self._new_frame_cond.wait(timeout=remaining)
         return None
 
-    def _choose_device_index(self) -> int | None:
+    def _acquire_capture(self) -> tuple[cv2.VideoCapture, str, int] | None:
         if self.settings.device_index is not None:
-            return int(self.settings.device_index)
-        for idx in range(max(1, int(self.settings.probe_max_indices))):
-            cap, _ = _open_configured_capture(idx, self.settings)
+            idx = int(self.settings.device_index)
+            cap, backend_name = _open_configured_capture(idx, self.settings)
             if cap is not None:
-                cap.release()
-                return idx
+                return cap, backend_name, idx
+            return None
+        for idx in range(max(1, int(self.settings.probe_max_indices))):
+            cap, backend_name = _open_configured_capture(idx, self.settings)
+            if cap is not None:
+                return cap, backend_name, idx
         return None
 
     def _run_loop(self) -> None:
@@ -343,21 +346,18 @@ class CameraCapture:
                 if cap is None or not cap.isOpened():
                     state = CameraState.CONNECTING if reconnect_attempt == 0 else CameraState.RECONNECTING
                     self._set_state(state, f"{state.value.capitalize()} webcam...")
-                    idx = self._choose_device_index()
-                    if idx is None:
+                    acquired = self._acquire_capture()
+                    if acquired is None:
                         reconnect_attempt += 1
-                        self._set_state(CameraState.ERROR, "No webcam detected. Retrying...")
-                        self._stop_event.wait(self.settings.reconnect_interval_sec)
-                        continue
-                    cap, backend_name = _open_configured_capture(idx, self.settings)
-                    if cap is None:
-                        reconnect_attempt += 1
-                        self._set_state(
-                            CameraState.RECONNECTING,
-                            f"Could not open camera {idx}. Retrying ({reconnect_attempt})...",
+                        msg = (
+                            f"Could not open camera {self.settings.device_index}. Retrying ({reconnect_attempt})..."
+                            if self.settings.device_index is not None
+                            else "No webcam detected. Retrying..."
                         )
+                        self._set_state(CameraState.RECONNECTING if self.settings.device_index is not None else CameraState.ERROR, msg)
                         self._stop_event.wait(self.settings.reconnect_interval_sec)
                         continue
+                    cap, backend_name, idx = acquired
                     consecutive_failures = 0
                     reconnect_attempt = 0
                     with self._lock:

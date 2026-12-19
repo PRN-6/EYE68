@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation Hub
+    url: https://github.com/PRN-6/EYE/blob/main/docs/README.md
+    about: Architecture, math reference, updates log, and limitations.
+  - name: Contributing Guide
+    url: https://github.com/PRN-6/EYE/blob/main/CONTRIBUTING.md
+    about: Workflow, PR checklist, and documentation policy.
