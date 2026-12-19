@@ -1,0 +1,50 @@
+EYE68 — Third-Party Software & Model Notices
+=============================================
+
+EYE68 bundles or depends on the following third-party libraries and models.
+Each component retains its own license and copyright notice.
+
+1. Python (PSF License 2.0)
+   https://www.python.org/
+
+2. MediaPipe & face_landmarker.task (Apache License 2.0)
+   Copyright (c) The MediaPipe Authors
+   https://ai.google.dev/edge/mediapipe/solutions/guide
+
+3. OpenCV (opencv-python) (Apache License 2.0)
+   Copyright (c) OpenCV Team
+   https://opencv.org/
+
+4. NumPy (BSD 3-Clause License)
+   Copyright (c) NumPy Developers
+   https://numpy.org/
+
+5. SciPy (BSD 3-Clause License)
+   Copyright (c) SciPy Developers
+   https://scipy.org/
+
+6. scikit-learn (BSD 3-Clause License)
+   Copyright (c) The scikit-learn Developers
+   https://scikit-learn.org/
+
+7. PySide6 / Qt for Python (LGPL v3 / GPL v2 / GPL v3 / Commercial)
+   Copyright (c) The Qt Company Ltd.
+   Dynamically linked Qt libraries may be inspected/replaced per LGPLv3 terms.
+   https://www.qt.io/qt-for-python
+
+8. PyWin32 (PSF License)
+   Copyright (c) Mark Hammond
+   https://github.com/mhammond/pywin32
+
+9. ONNX Runtime (MIT License)
+   Copyright (c) Microsoft Corporation
+   Included for standalone compatibility and future neural gaze backends (e.g., L2CS-Net).
+   https://onnxruntime.ai/
+
+10. psutil (BSD 3-Clause License)
+    Copyright (c) Giampaolo Rodola'
+    https://github.com/giampaolo/psutil
+
+11. One Euro Filter Algorithm Reference
+    Casiez, G., Roussel, N., & Vogel, D. (2012). "1€ Filter: A Simple Speed-based
+    Low-pass Filter for Noisy Input in Interactive Systems." CHI '12.
