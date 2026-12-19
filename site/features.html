@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Features &amp; Gestures — EYE68</title>
+  <meta name="description" content="Explore EYE68's hybrid gaze tracking, Jump-and-Park stabilization, invisible 4×4 Grid Snap, batched UIA discovery ring, and hand gesture controls." />
+  <link rel="icon" type="image/png" href="assets/eye68.png" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/eye68.png" alt="EYE68 Icon" />
+        <span>EYE<span class="accent">68</span></span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a class="active" href="features.html">Features</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="guide.html">Guide</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="contributing.html">Contribute</a>
+      </nav>
+      <div class="nav-utils">
+        <button class="px-toggle on" type="button" data-toggle-fx>FX: ON</button>
+        <button class="px-toggle on" type="button" data-toggle-crt>CRT: ON</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="page-hero">
+      <span class="px-badge lime">SUBSYSTEMS // v0.1.0</span>
+      <h1 style="margin-top:12px;">FEATURES &amp; HAND GESTURES</h1>
+      <p>
+        Every piece of EYE68 is tuned for ordinary laptop webcams without IR hardware, cloud APIs, or cursor
+        interference: steady targeting, full-cell UI element numbering, and deterministic pose-based clicking.
+      </p>
+    </div>
+
+    <section class="section reveal" style="margin-top:0;">
+      <h2>Hand Gesture Control Matrix</h2>
+      <p style="color:var(--muted);margin-top:-6px;">
+        Processed in parallel via <code>HandLandmarker</code> (<code>hand_landmarker.task</code>, 1 hand). Zero
+        auto-repeat on pinch and zero tap-timing guesswork on clicks.
+      </p>
+      <div class="cards-5">
+        <article class="px-card highlight">
+          <h3>OPEN HAND</h3>
+          <pre class="hand-ascii"> \ | | | /
+  \|_|_|_/
+   |    |
+   |____|</pre>
+          <p style="font-size:12px;margin:0;"><strong>Unlock &amp; steer</strong> cursor with your eyes across the screen or 4×4 grid.</p>
+        </article>
+        <article class="px-card">
+          <h3>FIST / DOWN</h3>
+          <pre class="hand-ascii">   ____
+  /####\
+  |####|
+  \____/</pre>
+          <p style="font-size:12px;margin:0;"><strong>Lock dead-still</strong> at exact position (0 px shake) and hold cell items.</p>
+        </article>
+        <article class="px-card">
+          <h3>PINCH</h3>
+          <pre class="hand-ascii">    _  _
+   ( \/ )
+    &gt;&lt; |
+   |___|</pre>
+          <p style="font-size:12px;margin:0;">Thumb + index touch advances <strong>strictly 1 item</strong> per pinch (+ 550 ms guard).</p>
+        </article>
+        <article class="px-card safe">
+          <h3>1 FINGER</h3>
+          <pre class="hand-ascii">    ||
+   _||__
+  |#####|
+  \_____/</pre>
+          <p style="font-size:12px;margin:0;">Index extended (hold 5 frames): fires <strong>single-click once</strong> per hold.</p>
+        </article>
+        <article class="px-card" style="border-color:var(--cyan);">
+          <h3>2 FINGERS</h3>
+          <pre class="hand-ascii">   || ||
+   || ||
+  |#####|
+  \_____/</pre>
+          <p style="font-size:12px;margin:0;">Index + middle extended (hold 5 frames): fires <strong>double-click once</strong> per hold.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section reveal">
+      <h2>Core Feature Modules</h2>
+      <div class="cards-2">
+        <article class="px-card">
+          <div class="terminal-head">
+            <span class="terminal-dots"><i></i><i></i><i></i></span>
+            <span>tracking/gaze_estimator.py</span>
+            <span class="px-badge lime">HYBRID AI</span>
+          </div>
+          <h3>MobileOne-S0 + Iris + Blendshapes</h3>
+          <ul class="px-list">
+            <li><strong>MobileOne-S0 Gaze360 ONNX</strong> (<code>mobileone_hybrid_v1</code>, 19 features on CPUExecutionProvider).</li>
+            <li>MediaPipe <code>FaceLandmarker</code>: 478 landmarks, iris rims, 4×4 pose matrix, and <code>eyeLook*</code> blendshapes.</li>
+            <li>Bounded Timm &amp; Barth sub-pixel pupil center refinement on full-resolution eye crops.</li>
+            <li>EAR + blendshape blink hysteresis, occlusion detection, and confidence-weighted binocular fusion.</li>
+            <li>Automatic fallback to <code>iris_landmark_v1</code> (15 features) when ONNX is absent.</li>
+          </ul>
+        </article>
+
+        <article class="px-card">
+          <div class="terminal-head">
+            <span class="terminal-dots"><i></i><i></i><i></i></span>
+            <span>filters/one_euro.py</span>
+            <span class="px-badge cyan">0px SHAKE</span>
+          </div>
+          <h3>Zero-Shake Jump-and-Park Stabilization</h3>
+          <ul class="px-list">
+            <li>Isotropic 2D One Euro Filter computed <strong>strictly once per frame</strong> for exact <code>dt</code> &amp; velocity.</li>
+            <li>Rolling-median fixation lock (<code>7</code> frames) prevents raw frame spikes from trembling the cursor.</li>
+            <li>Ring/element anchoring (<code>hold_ring_anchor()</code>) stops glances inside the ring from shifting it.</li>
+            <li>Outlier confirmation buffer, blink freeze, smooth tracking-loss fade, and screen boundary clamping.</li>
+            <li>Non-grid fallback applies a <code>24 px</code> dead-zone and <code>140 ms</code> smoothstep glide.</li>
+          </ul>
+        </article>
+
+        <article class="px-card highlight">
+          <div class="terminal-head">
+            <span class="terminal-dots"><i></i><i></i><i></i></span>
+            <span>overlay/grid_overlay.py</span>
+            <span class="px-badge lime">DEFAULT ON</span>
+          </div>
+          <h3>Invisible-by-Default 4×4 Grid Snap</h3>
+          <ul class="px-list">
+            <li>Enabled out-of-the-box (<code>enabled=True</code>) with clutter-free defaults: <code>show_grid_overlay=False</code>, <code>show_circle=False</code>.</li>
+            <li>Supports <code>3×3</code>, <code>4×4</code>, and <code>5×5</code> partitions across DPI-scaled screens.</li>
+            <li>Fuses <strong>calibration-target anchor similarity</strong> with <code>cv_mean_px</code>-scaled circle overlap area.</li>
+            <li><code>14%</code> switch margin + <code>220 ms</code> cell hold delay stop border flicker completely.</li>
+            <li>Smooth <code>420 ms</code> cubic smoothstep ease-in-out glide between cell centers (configurable <code>120–1000 ms</code>).</li>
+            <li>Independent toggles: <code>Grid Snap</code>, <code>Grid: Visible/Hidden</code>, and <code>Circle: Visible/Hidden</code>.</li>
+          </ul>
+        </article>
+
+        <article class="px-card">
+          <div class="terminal-head">
+            <span class="terminal-dots"><i></i><i></i><i></i></span>
+            <span>interaction/element_detector.py</span>
+            <span class="px-badge green">BATCHED UIA</span>
+          </div>
+          <h3>Full-Cell Element Discovery &amp; Numbering</h3>
+          <ul class="px-list">
+            <li>Single cross-process <code>FindAllBuildCache(TreeScope_Descendants)</code> per window (up to 3 windows under the ring/cell).</li>
+            <li>Strict center-in-cell ownership in Grid Mode so neighboring controls never bleed across borders.</li>
+            <li>Dedicated <code>max_elements_per_cell=80</code> cap prevents dense cells (like Explorer trees) from truncating at 12.</li>
+            <li>Drops patternless Chromium/Electron bullet wrappers while keeping compact Win32 controls.</li>
+            <li>Collision-free numbered badges (1-, 2-, and 3-digit pills) in clean reading order.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section reveal">
+      <h2>Native Windows Integration &amp; Safety</h2>
+      <div class="cards-2">
+        <article class="px-card">
+          <h3>Desktop Shell (desktop/)</h3>
+          <ul class="px-list">
+            <li>Single-instance guard (focuses existing window instead of spawning duplicates).</li>
+            <li>System tray quick menu: Start/Stop, Calibrate, Virtual Cursor, Grid Mode, Show Grid Overlay, Show Circle, Click Actions, Settings, Exit.</li>
+            <li>Global emergency stop hotkey: <code>Ctrl+Alt+Shift+E</code> (customizable).</li>
+            <li>Per-user auto-start (<code>HKCU\...\Run</code>, off by default) and non-admin <code>%LOCALAPPDATA%\EYE68</code> storage.</li>
+            <li>Win32 extended overlay styles: <code>WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE</code>.</li>
+          </ul>
+        </article>
+        <article class="px-card safe">
+          <h3>Strict OS Input Safety Isolation</h3>
+          <p style="font-size:13px;color:#cdd6e5;">
+            Gaze tracking, overlays, dashboard, calibration, and desktop modules <strong>never</strong> call
+            <code>SetCursorPos</code>, <code>mouse_event</code>, <code>SendInput</code>, <code>ShowCursor(False)</code>,
+            <code>QCursor.setPos</code>, <code>pyautogui</code>, or <code>pynput</code>.
+          </p>
+          <p style="font-size:13px;color:#cdd6e5;margin-bottom:0;">
+            Only <code>interaction/click_executor.py</code> may dispatch opt-in <code>SendInput</code> left clicks —
+            strictly triggered by hold-debounced 1-finger or 2-finger gestures, never gaze alone. Verified automatically
+            on every CI run by <code>tests/test_overlay_and_safety.py</code>.
+          </p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <span>EYE68 v0.1.0 // Features &amp; Gestures</span>
+      <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="guide.html">Guide</a>
+        <a href="contributing.html">Contribute</a>
+      </div>
+    </div>
+  </footer>
+  <script src="assets/site.js"></script>
+</body>
+</html>

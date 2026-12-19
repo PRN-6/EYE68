@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Setup, Usage &amp; Benchmarks — EYE68</title>
+  <meta name="description" content="Install, calibrate, benchmark, and package EYE68 on Windows 10/11 with Nuitka, PyInstaller, and Inno Setup." />
+  <link rel="icon" type="image/png" href="assets/eye68.png" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/eye68.png" alt="EYE68 Icon" />
+        <span>EYE<span class="accent">68</span></span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="features.html">Features</a>
+        <a href="architecture.html">Architecture</a>
+        <a class="active" href="guide.html">Guide</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="contributing.html">Contribute</a>
+      </nav>
+      <div class="nav-utils">
+        <button class="px-toggle on" type="button" data-toggle-fx>FX: ON</button>
+        <button class="px-toggle on" type="button" data-toggle-crt>CRT: ON</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="page-hero">
+      <span class="px-badge green">GUIDE // WINDOWS 10 &amp; 11</span>
+      <h1 style="margin-top:12px;">SETUP, CALIBRATION &amp; BENCHMARKS</h1>
+      <p>
+        Run EYE68 locally in under two minutes with zero cloud services, zero admin rights, and full standalone
+        executable packaging via Nuitka / PyInstaller and Inno Setup.
+      </p>
+    </div>
+
+    <section class="section reveal" style="margin-top:0;">
+      <h2>1. Quick Start (Developer Setup)</h2>
+      <div class="cards-2">
+        <article class="px-card">
+          <h3>Clone &amp; Install Offline Models</h3>
+          <p style="font-size:12.5px;color:var(--muted);">
+            Downloads <code>face_landmarker.task</code>, <code>hand_landmarker.task</code>, and
+            <code>mobileone_s0_gaze.onnx</code>, plus generates <code>assets/eye68.ico</code>.
+          </p>
+          <div class="code-block">
+            <pre>git clone https://github.com/PRN-6/EYE.git
+cd EYE
+setup.bat</pre>
+          </div>
+          <p style="font-size:11.5px;color:var(--muted);margin:0;">
+            Add <code>--with-build</code> to install Nuitka &amp; PyInstaller. PowerShell alternative:
+            <code>.\setup_windows.ps1 -RunTests</code>.
+          </p>
+        </article>
+        <article class="px-card">
+          <h3>Launch &amp; CLI Flags</h3>
+          <p style="font-size:12.5px;color:var(--muted);">
+            Launch the desktop dashboard or run headless runtime verification (checks models, ONNX, overlay styles, tray).
+          </p>
+          <div class="code-block">
+            <pre>run-dev.bat
+.\.venv\Scripts\python.exe main.py --minimized
+.\.venv\Scripts\python.exe main.py --self-test --self-test-out selftest.json</pre>
+          </div>
+          <p style="font-size:11.5px;color:var(--muted);margin:0;">
+            Emergency stop anywhere: <code>Ctrl+Alt+Shift+E</code>.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section reveal">
+      <h2>2. Calibration &amp; Accuracy Tips</h2>
+      <div class="px-card highlight">
+        <ul class="px-list" style="margin-top:0;">
+          <li><strong>Start with 16-point</strong> (balanced) or <strong>25-point</strong> (maximum corner data) and press <strong>Calibrate / Recalibrate</strong> (<code>ESC</code> cancels, <code>R</code> restarts).</li>
+          <li><strong>Keep your head completely still</strong> — move only your eyes between targets. Head-driven calibrations hurt corner reach when you later use eyes alone.</li>
+          <li><strong>Sit 40–50 cm away</strong> with the webcam level to your eyes (pitch near <code>0°</code>) and even front-facing lighting (avoid backlighting / screen glare on glasses).</li>
+          <li><strong>Check the post-calibration heatmap</strong> — retry weak corners directly instead of redoing all points, and use <strong>Quick Drift Fix (4-pt)</strong> anytime posture shifts.</li>
+          <li><strong>Keep <code>4×4 Grid Snap: ON</code></strong> (default) for calm, zero-shake movement. Use <strong>Grid: Hidden</strong> and <strong>Circle: Hidden</strong> to keep visuals invisible while keeping full grid accuracy.</li>
+          <li><strong>Tuning speed:</strong> Under <em>Settings → Screen Grid Mode</em>, tune <strong>Cell hold delay (ms)</strong> (default <code>220</code>) and <strong>Cursor glide time (ms)</strong> (default <code>420</code>).</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section reveal">
+      <h2>3. Measured Baseline Benchmark</h2>
+      <p style="color:var(--muted);margin-top:-6px;font-size:13px;">
+        Captured on Windows 11 (<code>10.0.26300</code>), Python <code>3.12.10</code>, Ryzen 5 8645HS class 6C/12T CPU,
+        <code>15.2 GB</code> RAM, <code>HP Wide Vision HD Camera</code> (<code>data/reports/benchmark_20261219_142106.json</code>,
+        <em>pre-MobileOne-S0 / Phase-2 baseline</em>).
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Resolution (MSMF)</th>
+              <th>Camera FPS</th>
+              <th>Proc FPS</th>
+              <th>Inference (mean / p95)</th>
+              <th>Latency (mean / p95)</th>
+              <th>CPU (norm.)</th>
+              <th>RAM RSS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>640×480</code></td>
+              <td>30.21</td>
+              <td>29.99</td>
+              <td>8.03 ms / 9.80 ms</td>
+              <td>12.04 ms / 16.45 ms</td>
+              <td>3.9%</td>
+              <td>388.8 MB</td>
+            </tr>
+            <tr>
+              <td><code>1280×720</code></td>
+              <td>30.22</td>
+              <td>30.02</td>
+              <td>9.14 ms / 10.93 ms</td>
+              <td>14.60 ms / 19.00 ms</td>
+              <td>8.8%</td>
+              <td>407.5 MB</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="cards-2" style="margin-top:14px;">
+        <div class="px-card">
+          <h3>CPU Overhead (normalized)</h3>
+          <div class="bar-row">
+            <div class="bar-meta"><span>640×480 MSMF</span><strong>3.9%</strong></div>
+            <div class="bar-track"><div class="bar-fill green" data-fill="12%"></div></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-meta"><span>1280×720 MSMF</span><strong>8.8%</strong></div>
+            <div class="bar-track"><div class="bar-fill" data-fill="26%"></div></div>
+          </div>
+        </div>
+        <div class="px-card">
+          <h3>Reproduce Locally</h3>
+          <div class="code-block" style="margin-top:6px;">
+            <pre>.\.venv\Scripts\python.exe benchmark.py --seconds 5</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section reveal">
+      <h2>4. Standalone Executable &amp; Installer</h2>
+      <div class="code-block">
+        <pre>build.bat               :: Auto: Nuitka standalone -> --self-test -> PyInstaller fallback
+build.bat nuitka        :: Force Nuitka
+build.bat pyinstaller   :: Force PyInstaller (packaging\eye68.spec)</pre>
+      </div>
+      <div class="cards-2" style="margin-top:12px;">
+        <article class="px-card">
+          <h3>Packaging Notes (2026-12-19)</h3>
+          <ul class="px-list">
+            <li><strong>PyInstaller 6.22.3</strong> built <code>dist\EYE68\EYE68.exe</code> (~520.6 MB unpacked, ~2m16s) and passed <code>--self-test</code> with Python removed from <code>PATH</code>.</li>
+            <li><strong>Inno Setup 6</strong> produced non-admin installer <code>dist\EYE68-Setup-x64.exe</code> (~138.6 MiB).</li>
+            <li><strong>Nuitka 4.4.4</strong> fixes already applied: matplotlib stub + explicit <code>libmediapipe.dll</code> bundling.</li>
+          </ul>
+        </article>
+        <article class="px-card warn">
+          <h3>Phase Roadmap</h3>
+          <ul class="px-list">
+            <li><strong>Phase 1:</strong> Core tracker, calibration, `#D4FF00` overlay, desktop shell &amp; installer — <span style="color:var(--green);">Complete</span></li>
+            <li><strong>Hybrid Gaze:</strong> MobileOne-S0 ONNX, blendshapes, RBF, drift fix, heatmap — <span style="color:var(--accent);">Implemented</span></li>
+            <li><strong>Phase 2:</strong> Batched UIA, hand gestures, invisible 4×4 Grid Snap — <span style="color:var(--accent);">Implemented</span></li>
+            <li><strong>Phase 3:</strong> Multi-monitor spanning, SmartScreen signing, DirectML GPU option — <span style="color:var(--cyan);">Planned</span></li>
+          </ul>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <span>EYE68 v0.1.0 // Setup, Calibration &amp; Benchmarks</span>
+      <div class="footer-links">
+        <a href="https://github.com/PRN-6/EYE/blob/main/docs/guides/USER_GUIDE.md" target="_blank" rel="noopener">USER_GUIDE.md</a>
+        <a href="https://github.com/PRN-6/EYE/blob/main/docs/guides/PACKAGING_AND_RELEASE.md" target="_blank" rel="noopener">PACKAGING.md</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="contributing.html">Contribute</a>
+      </div>
+    </div>
+  </footer>
+  <script src="assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Updates &amp; Changelog — EYE68</title>
+  <meta name="description" content="Chronological pixel timeline of EYE68 commits, upgrades, bug fixes, and test milestones." />
+  <link rel="icon" type="image/png" href="assets/eye68.png" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/eye68.png" alt="EYE68 Icon" />
+        <span>EYE<span class="accent">68</span></span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="features.html">Features</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="guide.html">Guide</a>
+        <a class="active" href="changelog.html">Changelog</a>
+        <a href="contributing.html">Contribute</a>
+      </nav>
+      <div class="nav-utils">
+        <button class="px-toggle on" type="button" data-toggle-fx>FX: ON</button>
+        <button class="px-toggle on" type="button" data-toggle-crt>CRT: ON</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="page-hero">
+      <span class="px-badge amber">TIMELINE // UPDATES LOG</span>
+      <h1 style="margin-top:12px;">UPDATES &amp; CHANGELOG</h1>
+      <p>
+        Module-level highlights mirroring <a href="https://github.com/PRN-6/EYE/blob/main/docs/UPDATES.md" target="_blank" rel="noopener">docs/UPDATES.md</a>
+        and <a href="https://github.com/PRN-6/EYE/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG.md</a>.
+      </p>
+    </div>
+
+    <section class="timeline reveal">
+      <article class="px-card tl-item highlight">
+        <div class="tl-head">
+          <span class="px-badge lime">UNRELEASED</span>
+          <h3 style="margin:0;">Invisible-by-Default 4×4 Grid Snap &amp; Free-Mode Dead-Zone</h3>
+        </div>
+        <ul class="px-list" style="font-size:13px;">
+          <li>Flipped defaults to clutter-free <strong>invisible grid mode</strong>: <code>GridSettings.enabled=True</code>, <code>show_grid_overlay=False</code>, <code>InteractionSettings.show_circle=False</code>.</li>
+          <li>Added independent <strong>Grid: Visible / Hidden</strong> Controls button, Settings checkbox, and tray action (<code>Show Grid Overlay</code>).</li>
+          <li>Renamed button to <strong>Grid Snap</strong> to clearly distinguish targeting from visual lines.</li>
+          <li>Added <code>24 px</code> dead-zone + <code>140 ms</code> smoothstep glide when Grid Snap is OFF.</li>
+          <li>Added <code>test_grid_visibility_toggle_hides_overlay_without_disabling_cells()</code> → <strong>59 passed</strong>.</li>
+        </ul>
+      </article>
+
+      <article class="px-card tl-item">
+        <div class="tl-head">
+          <span class="px-badge cyan">d35edbb</span>
+          <h3 style="margin:0;">Hold-Debounced 1-/2-Finger Clicks, Circle Toggle &amp; 80-Item Cell Cap</h3>
+          <span style="font-size:11px;color:var(--muted);">2026-12-19</span>
+        </div>
+        <ul class="px-list" style="font-size:13px;">
+          <li>Replaced tap-timer clicking with latched <strong>1 finger = single-click once</strong> and <strong>2 fingers = double-click once</strong> (<code>hold=5</code>, <code>release=3</code> frames).</li>
+          <li>Added <strong>Circle: Visible / Hidden</strong> toggle across dashboard, Settings, tray, <code>DiscoveryRingOverlay</code>, and <code>GridOverlay</code>.</li>
+          <li>Added <code>GridSettings.max_elements_per_cell = 80</code> so dense cells (e.g. Explorer trees with 35 items) never truncate at 12.</li>
+          <li>Softened active grid cell tint alpha (<code>42/26 → 24/14</code>) for sharper readability underneath.</li>
+        </ul>
+      </article>
+
+      <article class="px-card tl-item">
+        <div class="tl-head">
+          <span class="px-badge">60dd140</span>
+          <h3 style="margin:0;">Strict Grid-Cell Ownership &amp; Snug Pill Placement</h3>
+          <span style="font-size:11px;color:var(--muted);">2026-12-19</span>
+        </div>
+        <ul class="px-list" style="font-size:13px;">
+          <li>Changed Grid Mode UIA filter to strict center-in-cell ownership so neighboring cell items never bleed or duplicate.</li>
+          <li>Added <code>clip_rect_phys</code> to <code>DiscoveryRingOverlay</code> so status/selection pills sit snugly beneath the active cell.</li>
+          <li>Triggered automatic per-cell element scanning as soon as Grid Mode settles on a new cell.</li>
+        </ul>
+      </article>
+
+      <article class="px-card tl-item">
+        <div class="tl-head">
+          <span class="px-badge">e5b99b3</span>
+          <h3 style="margin:0;">Calibration-Anchored Grid Selection &amp; Smoothstep Glide</h3>
+          <span style="font-size:11px;color:var(--muted);">2026-12-19</span>
+        </div>
+        <ul class="px-list" style="font-size:13px;">
+          <li>Saved per-target <code>calibration_anchors</code> in <code>CalibrationProfile</code> (plus backward-compatible inference from <code>model.x_fit</code> for existing RBF profiles).</li>
+          <li>Added <code>select_grid_cell_calibrated()</code> blending Gaussian feature similarity with <code>cv_mean_px</code>-scaled circle overlap — boosting temporal held-out 4×4 hits from <strong>68.2% → 89.6%</strong>.</li>
+          <li>Added <code>switch_margin = 0.14</code>, <code>cell_switch_dwell_ms = 220</code>, and calm <code>420 ms</code> smoothstep ease-in-out cursor gliding.</li>
+          <li>Fixed double-filtering in <code>GazeStabilizer.update()</code> during open-hand steering (strictly one One Euro pass per frame).</li>
+        </ul>
+      </article>
+
+      <article class="px-card tl-item">
+        <div class="tl-head">
+          <span class="px-badge">a3e87e1</span>
+          <h3 style="margin:0;">Grid Mode Overlay, Batched UIA &amp; Open-Hand Gating</h3>
+          <span style="font-size:11px;color:var(--muted);">2026-12-19</span>
+        </div>
+        <ul class="px-list" style="font-size:13px;">
+          <li>Added <code>overlay/grid_overlay.py</code>, <code>GridSettings</code>, tray toggle, and <code>tests/test_grid_mode.py</code>.</li>
+          <li>Upgraded <code>ElementDetector</code> to batched cross-process <code>FindAllBuildCache</code> with wrapper pruning and non-overlapping numbered badges.</li>
+          <li>Added open-hand steering gate (fist locks), strictly 1-step-per-pinch cycling, and <code>550 ms</code> post-pinch click guard.</li>
+        </ul>
+      </article>
+
+      <article class="px-card tl-item">
+        <div class="tl-head">
+          <span class="px-badge green">ac6a68b</span>
+          <h3 style="margin:0;">Hybrid MobileOne-S0 Neural Gaze &amp; Phase 1 Desktop Packaging</h3>
+          <span style="font-size:11px;color:var(--muted);">2026-12-19</span>
+        </div>
+        <ul class="px-list" style="font-size:13px;">
+          <li>Integrated <strong>MobileOne-S0 Gaze360 ONNX</strong> (<code>mobileone_hybrid_v1</code>), <code>eyeLook*</code> blendshapes, Timm &amp; Barth sub-pixel pupil refinement, <code>rbf_kernel_ridge</code>, 4-pt Quick Drift Fix, and error heatmap dialog.</li>
+          <li>Shipped standalone PyInstaller + Inno Setup installer baseline (<code>EYE68-Setup-x64.exe</code>) and native Windows tray/hotkey shell.</li>
+        </ul>
+      </article>
+    </section>
+
+    <div class="cta-row" style="margin-top:24px;">
+      <a class="btn primary" href="https://github.com/PRN-6/EYE/blob/main/docs/UPDATES.md" target="_blank" rel="noopener">FULL UPDATES.md ▸</a>
+      <a class="btn secondary" href="https://github.com/PRN-6/EYE/commits/main" target="_blank" rel="noopener">GIT COMMITS ▸</a>
+    </div>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <span>EYE68 v0.1.0 // Updates &amp; Changelog</span>
+      <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="features.html">Features</a>
+        <a href="guide.html">Guide</a>
+        <a href="contributing.html">Contribute</a>
+      </div>
+    </div>
+  </footer>
+  <script src="assets/site.js"></script>
+</body>
+</html>
