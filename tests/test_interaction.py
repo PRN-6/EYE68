@@ -7,7 +7,12 @@ import numpy as np
 from config.settings import InteractionSettings
 from interaction.click_executor import ClickExecutor
 from interaction.element_detector import _circle_intersects_rect, _dedupe_and_sort
-from interaction.gesture_controller import GestureEventType, GestureRecognizer
+from interaction.gesture_controller import (
+    GestureEventType,
+    GestureRecognizer,
+    TwoHandStartDetector,
+    is_open_hand_pose,
+)
 
 
 def _hand_pose(
@@ -59,34 +64,87 @@ def test_pinch_cycles_once_per_touch_with_hysteresis() -> None:
         pinch_repeat_hold_ms=0.0,
     )
     rec = GestureRecognizer(cfg)
-    t = 0.0
+    neutral = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True)
+    neutral[12] = (0.50, 0.30, 0.0)
+    mid_pinch = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True)
+    mid_pinch[12] = (0.48, 0.44, 0.0)
+    mid_pinch[4] = (0.45, 0.45, 0.0)  # middle_ratio ≈ 0.16, index_ratio ≈ 0.85
 
-    # Open hand.
-    assert rec.update(_hand_pose(pinch_dist=0.16), t).event_type == GestureEventType.NONE
+    t = 0.0
+    # Neutral hand.
+    assert rec.update(neutral, t).event_type == GestureEventType.NONE
     # First close frame (streak=1, not triggered yet).
     t += 0.033
-    assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.NONE
+    assert rec.update(mid_pinch, t).event_type == GestureEventType.NONE
     # Second close frame -> triggers PINCH_CYCLE once!
     t += 0.033
-    assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.PINCH_CYCLE
-    # Holding pinch continuously (even > 1.5s) MUST NOT auto-advance!
+    ev = rec.update(mid_pinch, t)
+    assert ev.event_type == GestureEventType.PINCH_CYCLE
+    assert "MIDDLE PINCH" in ev.debug_state
+    # Holding middle pinch continuously (even > 1.5s) MUST NOT auto-advance!
     for _ in range(50):
         t += 0.033
-        assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.NONE
+        assert rec.update(mid_pinch, t).event_type == GestureEventType.NONE
     # Release past open threshold, then pinch again -> advances to next element.
     t += 0.1
-    assert rec.update(_hand_pose(pinch_dist=0.14), t).event_type == GestureEventType.NONE
+    assert rec.update(neutral, t).event_type == GestureEventType.NONE
     t += 0.25
-    assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.NONE
+    assert rec.update(mid_pinch, t).event_type == GestureEventType.NONE
     t += 0.033
-    assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.PINCH_CYCLE
+    assert rec.update(mid_pinch, t).event_type == GestureEventType.PINCH_CYCLE
     # Dropping the hand also resets pinch state cleanly so next raise+pinch works immediately.
     t += 0.1
     assert rec.update(None, t).event_type == GestureEventType.NONE
     t += 0.25
-    assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.NONE
+    assert rec.update(mid_pinch, t).event_type == GestureEventType.NONE
     t += 0.033
-    assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.PINCH_CYCLE
+    assert rec.update(mid_pinch, t).event_type == GestureEventType.PINCH_CYCLE
+
+
+def test_index_pinch_single_click_and_guards() -> None:
+    cfg = InteractionSettings(
+        pinch_close_ratio=0.37,
+        pinch_open_ratio=0.45,
+        pinch_hold_frames=2,
+        pinch_cooldown_ms=200.0,
+        post_pinch_click_guard_ms=500.0,
+        click_cooldown_ms=400.0,
+    )
+    rec = GestureRecognizer(cfg)
+    neutral = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True)
+    neutral[12] = (0.50, 0.30, 0.0)
+    idx_pinch = _hand_pose(pinch_dist=0.03, index_tip_y=0.40, others_curled=True)
+    idx_pinch[12] = (0.50, 0.43, 0.0)  # middle close too, index clearly closer
+    mid_pinch = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True)
+    mid_pinch[12] = (0.48, 0.44, 0.0)
+    mid_pinch[4] = (0.45, 0.45, 0.0)
+    fist = _hand_pose(pinch_dist=0.05, index_tip_y=0.62, others_curled=True)
+    fist[4] = (0.50, 0.60, 0.0)
+
+    t = 0.0
+    # Thumb + index pinch fires SINGLE_CLICK once on frame 2.
+    assert rec.update(idx_pinch, t).event_type == GestureEventType.NONE
+    t += 0.033
+    ev = rec.update(idx_pinch, t)
+    assert ev.event_type == GestureEventType.SINGLE_CLICK
+    assert "INDEX PINCH" in ev.debug_state
+    # Holding index pinch MUST NOT click repeatedly.
+    for _ in range(30):
+        t += 0.033
+        assert rec.update(idx_pinch, t).event_type == GestureEventType.NONE
+
+    # Releasing index pinch -> immediate middle pinch inside guard MUST NOT cycle!
+    t += 0.05
+    assert rec.update(neutral, t).event_type == GestureEventType.NONE
+    for _ in range(5):
+        t += 0.04
+        assert rec.update(mid_pinch, t).event_type == GestureEventType.NONE
+
+    # Closed fist MUST NOT click or cycle!
+    t += 0.70
+    for _ in range(6):
+        t += 0.033
+        assert rec.update(fist, t).event_type == GestureEventType.NONE
 
 
 def test_post_pinch_click_guard_prevents_accidental_click() -> None:
@@ -99,12 +157,18 @@ def test_post_pinch_click_guard_prevents_accidental_click() -> None:
         finger_click_hold_frames=2,
     )
     rec = GestureRecognizer(cfg)
+    mid_pinch = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True)
+    mid_pinch[12] = (0.48, 0.44, 0.0)
+    mid_pinch[4] = (0.45, 0.45, 0.0)
     t = 0.0
-    assert rec.update(_hand_pose(pinch_dist=0.04), t).event_type == GestureEventType.PINCH_CYCLE
-    # Showing 1 finger briefly right after releasing pinch inside 500 ms guard MUST NOT click.
+    assert rec.update(mid_pinch, t).event_type == GestureEventType.PINCH_CYCLE
+    # Showing 1 finger or index pinch briefly right after releasing middle pinch MUST NOT click.
     for _ in range(6):
         t += 0.04
         assert rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.25), t).event_type == GestureEventType.NONE
+    for _ in range(3):
+        t += 0.03
+        assert rec.update(_hand_pose(pinch_dist=0.03, index_tip_y=0.40), t).event_type == GestureEventType.NONE
 
 
 def test_one_finger_single_click_and_two_finger_double_click_fire_once() -> None:
@@ -308,3 +372,51 @@ def test_probe_offsets_and_click_executor_dry_run() -> None:
     assert ex_on.click(300, 400, double=False) is True
     assert ex_on.click(300, 400, double=True) is True
     assert ex_on.history == [("click", 300.0, 400.0), ("double_click", 300.0, 400.0)]
+
+
+def test_two_hand_start_detector_requires_consecutive_frames_and_respects_disarm() -> None:
+    det = TwoHandStartDetector(hold_frames=3)
+    # 1 hand or brief 2-hand glitch must not start tracking.
+    assert det.update(1, 0.0) is False
+    assert det.update(2, 0.1) is False
+    assert det.update(2, 0.2) is False
+    assert det.update(1, 0.3) is False
+    # 3 consecutive frames with 2 hands -> triggers once!
+    assert det.update(2, 0.4) is False
+    assert det.update(2, 0.5) is False
+    assert det.update(2, 0.6) is True
+    # Holding 2 hands continuously must NOT re-trigger.
+    assert det.update(2, 0.7) is False
+    assert det.update(2, 0.8) is False
+    # Disarm window (after stopping tracking) blocks re-triggering until elapsed.
+    det.disarm_until(3.0)
+    assert det.update(2, 1.0) is False
+    assert det.update(2, 2.5) is False
+    assert det.update(2, 2.9) is False
+    assert det.update(2, 3.1) is False
+    assert det.update(2, 3.2) is False
+    assert det.update(2, 3.3) is True
+
+
+def test_two_open_hand_stop_requires_release_and_hold_duration() -> None:
+    open_palm = _hand_pose(pinch_dist=0.16, index_tip_y=0.25, others_curled=False)
+    closed_fist = _hand_pose(pinch_dist=0.12, index_tip_y=0.62, others_curled=True)
+    assert is_open_hand_pose(open_palm, 0.45) is True
+    assert is_open_hand_pose(closed_fist, 0.45) is False
+
+    # Simulate starting via 2 open hands: must lower/close hands before 2 open hands can stop.
+    stopper = TwoHandStartDetector(hold_frames=4, min_hold_sec=0.50)
+    stopper.disarm_until(2.0, require_release=True)
+    # Still holding 2 open hands past cooldown -> MUST NOT trigger stop!
+    for i in range(40):
+        assert stopper.update(2, 0.1 * i) is False
+    # Lower hands -> clears release latch.
+    assert stopper.update(0, 4.1) is False
+    # Show 2 open hands again -> needs BOTH >= 4 frames AND >= 0.50 s hold.
+    assert stopper.update(2, 4.2) is False
+    assert stopper.update(2, 4.3) is False
+    assert stopper.update(2, 4.4) is False
+    assert stopper.update(2, 4.5) is False  # 4 frames, only 0.30 s elapsed
+    assert stopper.update(2, 4.6) is False  # 0.40 s elapsed
+    assert stopper.update(2, 4.75) is True  # 0.55 s elapsed -> stops once!
+    assert stopper.update(2, 4.85) is False

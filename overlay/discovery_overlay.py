@@ -291,7 +291,7 @@ class DiscoveryRingOverlay(QWidget):
             short_name = (elem.name or elem.control_type).strip()
             if len(short_name) > 26:
                 short_name = short_name[:25] + "…"
-            lbl = f"{elem.element_id}/{len(self._elements)} • {short_name}  |  1-finger=click  2-finger=double"
+            lbl = f"{elem.element_id}/{len(self._elements)} • {short_name}  |  idx-pinch/1-finger=click  2-finger=double"
             lw = max(170.0, min(self.width() - 8.0, len(lbl) * 5.9 + 18.0))
             lx = max(2.0, min(center.x() - lw * 0.5, self.width() - lw - 2.0))
             ly = max(2.0, min(self.height() - 24.0, pill_base_y))
@@ -307,7 +307,7 @@ class DiscoveryRingOverlay(QWidget):
                 if self._clip_rect_phys is not None
                 else center.y() + r_log + 6.0
             )
-            hint = f"{len(self._elements)} items numbered • Pinch thumb+index to cycle"
+            hint = f"{len(self._elements)} items numbered • Pinch thumb+middle to cycle"
             hw = max(215.0, min(self.width() - 8.0, len(hint) * 6.0 + 18.0))
             hx = max(2.0, min(center.x() - hw * 0.5, self.width() - hw - 2.0))
             hy = max(2.0, min(self.height() - 24.0, pill_base_y))
