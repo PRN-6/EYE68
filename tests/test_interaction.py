@@ -66,39 +66,48 @@ def test_pinch_cycles_once_per_touch_with_hysteresis() -> None:
     rec = GestureRecognizer(cfg)
     neutral = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True)
     neutral[12] = (0.50, 0.30, 0.0)
-    mid_pinch = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True)
-    mid_pinch[12] = (0.48, 0.44, 0.0)
-    mid_pinch[4] = (0.45, 0.45, 0.0)  # middle_ratio ≈ 0.16, index_ratio ≈ 0.85
+    # 3-finger pinch: thumb + index + middle all touching out in front of palm.
+    triple_pinch = _hand_pose(pinch_dist=0.03, index_tip_y=0.44, others_curled=True)
+    triple_pinch[4] = (0.45, 0.45, 0.0)
+    triple_pinch[8] = (0.47, 0.44, 0.0)   # index_ratio ≈ 0.11
+    triple_pinch[12] = (0.48, 0.44, 0.0)  # middle_ratio ≈ 0.16
+    # Partial release: middle lifts while index still touches thumb -> MUST NOT click!
+    middle_released_early = triple_pinch.copy()
+    middle_released_early[12] = (0.50, 0.28, 0.0)
 
     t = 0.0
     # Neutral hand.
     assert rec.update(neutral, t).event_type == GestureEventType.NONE
     # First close frame (streak=1, not triggered yet).
     t += 0.033
-    assert rec.update(mid_pinch, t).event_type == GestureEventType.NONE
+    assert rec.update(triple_pinch, t).event_type == GestureEventType.NONE
     # Second close frame -> triggers PINCH_CYCLE once!
     t += 0.033
-    ev = rec.update(mid_pinch, t)
+    ev = rec.update(triple_pinch, t)
     assert ev.event_type == GestureEventType.PINCH_CYCLE
-    assert "MIDDLE PINCH" in ev.debug_state
-    # Holding middle pinch continuously (even > 1.5s) MUST NOT auto-advance!
+    assert "3-FINGER PINCH" in ev.debug_state
+    # Holding 3-finger pinch continuously (even > 1.5s) MUST NOT auto-advance!
     for _ in range(50):
         t += 0.033
-        assert rec.update(mid_pinch, t).event_type == GestureEventType.NONE
-    # Release past open threshold, then pinch again -> advances to next element.
+        assert rec.update(triple_pinch, t).event_type == GestureEventType.NONE
+    # Lifting middle slightly early while index stays on thumb MUST NOT fire SINGLE_CLICK!
+    for _ in range(6):
+        t += 0.033
+        assert rec.update(middle_released_early, t).event_type == GestureEventType.NONE
+    # Full release past open threshold, then pinch again -> advances to next element.
     t += 0.1
     assert rec.update(neutral, t).event_type == GestureEventType.NONE
     t += 0.25
-    assert rec.update(mid_pinch, t).event_type == GestureEventType.NONE
+    assert rec.update(triple_pinch, t).event_type == GestureEventType.NONE
     t += 0.033
-    assert rec.update(mid_pinch, t).event_type == GestureEventType.PINCH_CYCLE
+    assert rec.update(triple_pinch, t).event_type == GestureEventType.PINCH_CYCLE
     # Dropping the hand also resets pinch state cleanly so next raise+pinch works immediately.
     t += 0.1
     assert rec.update(None, t).event_type == GestureEventType.NONE
     t += 0.25
-    assert rec.update(mid_pinch, t).event_type == GestureEventType.NONE
+    assert rec.update(triple_pinch, t).event_type == GestureEventType.NONE
     t += 0.033
-    assert rec.update(mid_pinch, t).event_type == GestureEventType.PINCH_CYCLE
+    assert rec.update(triple_pinch, t).event_type == GestureEventType.PINCH_CYCLE
 
 
 def test_index_pinch_single_click_and_guards() -> None:
@@ -113,32 +122,45 @@ def test_index_pinch_single_click_and_guards() -> None:
     rec = GestureRecognizer(cfg)
     neutral = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True)
     neutral[12] = (0.50, 0.30, 0.0)
-    idx_pinch = _hand_pose(pinch_dist=0.03, index_tip_y=0.40, others_curled=True)
-    idx_pinch[12] = (0.50, 0.43, 0.0)  # middle close too, index clearly closer
-    mid_pinch = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True)
-    mid_pinch[12] = (0.48, 0.44, 0.0)
-    mid_pinch[4] = (0.45, 0.45, 0.0)
+    # Index-only pinch: thumb + index touch while middle stays clearly away (ratio >= 0.51).
+    idx_pinch = _hand_pose(pinch_dist=0.03, index_tip_y=0.44, others_curled=True)
+    idx_pinch[4] = (0.45, 0.45, 0.0)
+    idx_pinch[8] = (0.47, 0.44, 0.0)   # index_ratio ≈ 0.11
+    idx_pinch[12] = (0.50, 0.28, 0.0)  # middle_ratio ≈ 0.89 (clearly apart)
+    # 3-finger pinch: thumb + index + middle together.
+    triple_pinch = idx_pinch.copy()
+    triple_pinch[12] = (0.48, 0.44, 0.0)
     fist = _hand_pose(pinch_dist=0.05, index_tip_y=0.62, others_curled=True)
     fist[4] = (0.50, 0.60, 0.0)
 
     t = 0.0
-    # Thumb + index pinch fires SINGLE_CLICK once on frame 2.
+    # Staggered 3-finger pinch: index touches 2 frames before middle arrives -> ONLY PINCH_CYCLE fires!
     assert rec.update(idx_pinch, t).event_type == GestureEventType.NONE
     t += 0.033
-    ev = rec.update(idx_pinch, t)
-    assert ev.event_type == GestureEventType.SINGLE_CLICK
-    assert "INDEX PINCH" in ev.debug_state
-    # Holding index pinch MUST NOT click repeatedly.
-    for _ in range(30):
-        t += 0.033
-        assert rec.update(idx_pinch, t).event_type == GestureEventType.NONE
+    assert rec.update(idx_pinch, t).event_type == GestureEventType.NONE
+    t += 0.033
+    assert rec.update(triple_pinch, t).event_type == GestureEventType.NONE
+    t += 0.033
+    assert rec.update(triple_pinch, t).event_type == GestureEventType.PINCH_CYCLE
 
-    # Releasing index pinch -> immediate middle pinch inside guard MUST NOT cycle!
+    # Release and wait past guard, then hold 2-finger index pinch ONLY -> SINGLE_CLICK fires once on frame 4!
+    t += 0.10
+    assert rec.update(neutral, t).event_type == GestureEventType.NONE
+    t += 0.65
+    events = []
+    for _ in range(20):
+        t += 0.033
+        events.append(rec.update(idx_pinch, t).event_type)
+    assert events.count(GestureEventType.SINGLE_CLICK) == 1
+    assert events[3] == GestureEventType.SINGLE_CLICK
+    assert GestureEventType.PINCH_CYCLE not in events
+
+    # Releasing index pinch -> immediate 3-finger pinch inside guard MUST NOT cycle!
     t += 0.05
     assert rec.update(neutral, t).event_type == GestureEventType.NONE
     for _ in range(5):
         t += 0.04
-        assert rec.update(mid_pinch, t).event_type == GestureEventType.NONE
+        assert rec.update(triple_pinch, t).event_type == GestureEventType.NONE
 
     # Closed fist MUST NOT click or cycle!
     t += 0.70
@@ -157,18 +179,23 @@ def test_post_pinch_click_guard_prevents_accidental_click() -> None:
         finger_click_hold_frames=2,
     )
     rec = GestureRecognizer(cfg)
-    mid_pinch = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True)
-    mid_pinch[12] = (0.48, 0.44, 0.0)
-    mid_pinch[4] = (0.45, 0.45, 0.0)
+    triple_pinch = _hand_pose(pinch_dist=0.03, index_tip_y=0.44, others_curled=True)
+    triple_pinch[4] = (0.45, 0.45, 0.0)
+    triple_pinch[8] = (0.47, 0.44, 0.0)
+    triple_pinch[12] = (0.48, 0.44, 0.0)
     t = 0.0
-    assert rec.update(mid_pinch, t).event_type == GestureEventType.PINCH_CYCLE
-    # Showing 1 finger or index pinch briefly right after releasing middle pinch MUST NOT click.
+    assert rec.update(triple_pinch, t).event_type == GestureEventType.PINCH_CYCLE
+    # Showing 1 finger or index pinch briefly right after releasing 3-finger pinch MUST NOT click.
     for _ in range(6):
         t += 0.04
         assert rec.update(_hand_pose(pinch_dist=0.16, index_tip_y=0.25), t).event_type == GestureEventType.NONE
-    for _ in range(3):
+    for _ in range(5):
         t += 0.03
-        assert rec.update(_hand_pose(pinch_dist=0.03, index_tip_y=0.40), t).event_type == GestureEventType.NONE
+        idx_only = _hand_pose(pinch_dist=0.03, index_tip_y=0.44, others_curled=True)
+        idx_only[4] = (0.45, 0.45, 0.0)
+        idx_only[8] = (0.47, 0.44, 0.0)
+        idx_only[12] = (0.50, 0.28, 0.0)
+        assert rec.update(idx_only, t).event_type == GestureEventType.NONE
 
 
 def test_one_finger_single_click_and_two_finger_double_click_fire_once() -> None:

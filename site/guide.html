@@ -62,7 +62,7 @@ run-dev.bat</pre>
           <pre>.\.venv\Scripts\python.exe main.py --minimized
 .\.venv\Scripts\python.exe main.py --self-test --self-test-out selftest.json</pre>
         </div>
-        <p class="note-line">Emergency stop from any application: <code>Ctrl+Alt+Shift+E</code>.</p>
+        <p class="note-line">Standby uses <strong>2 hands</strong> to start and <strong>2 open hands</strong> to stop (disable in Settings to keep the webcam off when idle). Emergency stop from any application: <code>Ctrl+Alt+Shift+E</code>.</p>
       </div>
     </section>
 
@@ -138,11 +138,12 @@ build.bat               :: Auto (Nuitka -> self-test -> PyInstaller fallback)</p
             <tbody>
               <tr><td>Phase 1</td><td>Webcam pipeline, iris/pose tracking, 9/16/25-pt calibration, <code>#D4FF00</code> cursor, tray, hotkey, installer</td><td>Complete</td></tr>
               <tr><td>Hybrid Gaze</td><td>MobileOne-S0 ONNX, <code>eyeLook*</code> blendshapes, RBF, 4-pt drift fix, heatmap, Jump-and-Park</td><td>Shipped</td></tr>
-              <tr><td>Phase 2</td><td>Batched UIA discovery, hold-debounced 1-/2-finger clicks, invisible 4×4 Grid Snap</td><td>Shipped</td></tr>
+              <tr><td>Phase 2</td><td>Batched UIA (<code>GA_ROOT</code> + Desktop icons), 2-hand start/stop, middle-pinch cycle, index-pinch / 1F / 2F clicks, invisible 4×4 Grid Snap</td><td>Shipped*</td></tr>
               <tr><td>Phase 3</td><td>Multi-monitor spanning, SmartScreen signing, DirectML option, clean-VM test matrix</td><td>Planned</td></tr>
             </tbody>
           </table>
         </div>
+        <p class="note-line">* Post-<code>v0.1.0</code> desktop icon discovery (<code>cfda772</code>), 2-hand start/stop, and swapped pinch bindings are implemented on <code>fix/desktop-element-discovery</code>; installer rebuild and live webcam validation are pending.</p>
       </div>
     </section>
   </main>

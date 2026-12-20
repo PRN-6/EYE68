@@ -1286,7 +1286,7 @@ class Eye68Controller(QObject):
                 el = self._detected_elements[self._selected_element_idx]
                 elem_text = f"{cell_prefix}{self._selected_element_idx + 1}/{len(self._detected_elements)}: {el.label}"
             else:
-                elem_text = f"{cell_prefix}{len(self._detected_elements)} detected (middle pinch to cycle)"
+                elem_text = f"{cell_prefix}{len(self._detected_elements)} detected (3-finger pinch to cycle)"
 
         if is_new_frame:
             self._last_frame_id = snap.frame_id

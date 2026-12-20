@@ -307,7 +307,7 @@ class DiscoveryRingOverlay(QWidget):
                 if self._clip_rect_phys is not None
                 else center.y() + r_log + 6.0
             )
-            hint = f"{len(self._elements)} items numbered • Pinch thumb+middle to cycle"
+            hint = f"{len(self._elements)} items numbered • Pinch thumb+index+middle to cycle"
             hw = max(215.0, min(self.width() - 8.0, len(hint) * 6.0 + 18.0))
             hx = max(2.0, min(center.x() - hw * 0.5, self.width() - hw - 2.0))
             hy = max(2.0, min(self.height() - 24.0, pill_base_y))

@@ -7,6 +7,31 @@ A chronological, module-level tracker so contributors can quickly see **what was
 
 ---
 
+## Unreleased — `fix/desktop-element-discovery` (2026-12-20)
+
+### Added / Changed (Uncommitted working tree)
+
+| Path | What Changed | Why / Notes |
+| --- | --- | --- |
+| `config/settings.py` | Added `InteractionSettings.two_hand_start_enabled = True`, `two_hand_start_hold_frames = 4` | Enables hands-free start/stop standby by default (disable in Settings to release camera when idle). |
+| `interaction/gesture_controller.py` | Extracted `is_open_hand_pose()`; added `_is_finger_closed()` and `TwoHandStartDetector(hold_frames, min_hold_sec)`; swapped pinches to **thumb + middle pinch → `PINCH_CYCLE`** and **thumb + index pinch → `SINGLE_CLICK`** (mutually exclusive, fist-guarded, `not mid_closed`, separate `550 ms` release guards). | Makes cycling vs clicking intuitive while preventing bounce, false fists, and stray pose clicks (`1-finger` and `2-finger` poses remain active alongside index pinch). |
+| `tracking/hand_tracker.py` | Set `num_hands=2` on MediaPipe `HandLandmarker`; added `hand_count` and `open_hand_count` on `HandSnapshot`; added `set_standby_only(bool)` (`stride=3` idle standby throttle, ~10 Hz on 30 FPS camera). | Supports 2-hand start standby and 2-open-hand stop detection on the single shared camera stream. |
+| `main.py` | Added `STANDBY (2 HANDS)` / `STANDBY (1/2 HANDS)` startup loop, seamless camera handoff into `start_tracking()`, `_two_hand_stopper` (`hold_frames=5`, `min_hold_sec=0.55 s`, release-latched, `2.0 s` cooldown), `rearm_standby=False` on **Emergency Stop (`Ctrl+Alt+Shift+E`)** / errors, and updated telemetry text (`middle pinch to cycle`). | Hands-free toggle without webcam flicker or instant bounce; Emergency Stop releases camera immediately. |
+| `ui/dashboard.py`, `overlay/discovery_overlay.py` | Added `"Enable 2-hand start/stop (2 hands to start, 2 open hands to stop)"` checkbox; updated gesture/pill hints to `middle pinch=cycle`, `index pinch/1-finger=click`, `2-finger=double`. | Keeps UI labels and controls synced with live behavior. |
+| `tests/test_interaction.py` | Updated pinch cycle and post-pinch guard tests; added `test_index_pinch_single_click_and_guards`, `test_two_hand_start_detector_requires_consecutive_frames_and_respects_disarm`, `test_two_open_hand_stop_requires_release_and_hold_duration`. | Verified **`63 passed in 8.26s`** (`12` tests in `test_interaction.py`). |
+
+### Commit `cfda772` — Desktop Icon Discovery & Foreground Re-scan
+
+| Path | What Changed | Why / Notes |
+| --- | --- | --- |
+| `interaction/element_detector.py` | Added `_find_desktop_listview_hwnd()` (`Progman`/`WorkerW` → `SHELLDLL_DefView` → `SysListView32`), skipped bare desktop containers & `#32769` in `FindAllBuildCache`, added `win32gui.GetAncestor(hwnd, GA_ROOT)` fast path (64-hop fallback), exempted compact named icon tiles (`w ≤ 160`, `h ≤ 140`) in `_dedupe_and_sort()`. | Fixes missed Windows Desktop icons and truncated parent walks inside deep Chromium/Electron apps. |
+| `main.py` | Added `_current_external_fg_hwnd()` / `_last_scan_fg_hwnd` re-scan trigger on external window changes (when not element-locked) plus 1-shot `0.65 s` empty retry in Grid Mode. | Automatically re-scans the same cell after minimizing or switching windows. |
+| `tests/test_interaction.py` | Added `test_element_dedupe_keeps_compact_desktop_icon_tiles_without_patterns`. | Confirms desktop icon tiles survive pattern-less filtering while wide/tall static Chromium bullet rows drop. |
+
+*(Note: `fix/strict-one-finger-click` and `feat/middle-pinch-click` sit on separate unmerged branches.)*
+
+---
+
 ## Release `v0.1.0` — Pre-release (2026-12-19, tag `v0.1.0` @ `489d336`)
 
 ### Release Prep, Packaging Fixes & GitHub Pages (`fcc65b4`–`489d336`)

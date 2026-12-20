@@ -624,7 +624,7 @@ class DashboardWindow(QMainWindow):
         self.spn_max_elements.setRange(10, 120)
         self.spn_max_elements.setSingleStep(5)
         self.spn_max_elements.setValue(int(self.settings.interaction.max_detected_elements))
-        self.chk_hand_gestures = QCheckBox("Enable hand gestures (middle pinch=cycle, index pinch/1-finger=click, 2-finger=double)")
+        self.chk_hand_gestures = QCheckBox("Enable hand gestures (3-finger pinch=cycle, index pinch/1-finger=click, 2-finger=double)")
         self.chk_hand_gestures.setChecked(self.settings.interaction.enable_hand_gestures)
         self.chk_two_hand_start = QCheckBox("Enable 2-hand start/stop (2 hands to start, 2 open hands to stop)")
         self.chk_two_hand_start.setChecked(self.settings.interaction.two_hand_start_enabled)

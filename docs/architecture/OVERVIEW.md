@@ -18,13 +18,13 @@ flowchart LR
     Gaze --> Reg["calibration/regression.py\nFittedGazeModel + Drift Fix"]
     Reg --> Stab["filters/one_euro.py\nGazeStabilizer (Jump-and-Park)"]
 
-    Cap -->|shared latest frame| Hand["tracking/hand_tracker.py\nHandTrackerWorker (~15 Hz idle)"]
-    Hand --> Gest["interaction/gesture_controller.py\nGestureRecognizer"]
+    Cap -->|shared latest frame| Hand["tracking/hand_tracker.py\nHandTrackerWorker (num_hands=2)"]
+    Hand --> Gest["interaction/gesture_controller.py\nGestureRecognizer + TwoHandStartDetector"]
 
     Stab -->|TrackingSnapshot| UI["main.py (60 Hz QTimer)\nEye68Controller"]
-    Gest -->|GestureEvent| UI
+    Gest -->|GestureEvent / 2-Hand Toggle| UI
     UI <--> UIA["interaction/element_detector.py\nElementDetector (Batched UIA Thread)"]
-    UI -->|opt-in tap gesture| Click["interaction/click_executor.py\nClickExecutor (isolated SendInput)"]
+    UI -->|opt-in click gesture| Click["interaction/click_executor.py\nClickExecutor (isolated SendInput)"]
     UI --> Dash["ui/dashboard.py\nDashboardWindow"]
     UI --> Ov["overlay/virtual_cursor.py\nVirtualCursorOverlay (#D4FF00)"]
     UI --> Ring["overlay/discovery_overlay.py\nDiscoveryRingOverlay"]
@@ -48,9 +48,9 @@ flowchart LR
 | `tracking/eye_tracker.py` | Worker thread | Orthonormal eye-corner basis, bounded Timm & Barth sub-pixel pupil refinement, `eyeLook*` blendshape fusion, EAR + blendshape blink hysteresis, recovery cooldown, occlusion checks, confidence-weighted binocular fusion. |
 | `tracking/gaze_estimator.py` | Worker thread | Pluggable `GazeBackend` ABC, registry, `IrisLandmarkGazeBackend` (15 features), and `MobileOneGazeHybridBackend` (19 features, Gaze360 ONNX via `CPUExecutionProvider`). `"auto"` resolves to hybrid when available. |
 | `tracking/pipeline.py` | Worker thread | Connects capture → tracking → regression → stabilizer; exposes `camera`, `snap_to_element()`, and `release_element_lock()`. |
-| `tracking/hand_tracker.py` | Hand thread | Shares `CameraCapture`, runs MediaPipe `HandLandmarker` (`num_hands=1`), downscales to max width `640`, throttles to `~15 Hz` when idle. |
-| `interaction/element_detector.py` | UIA thread | COM/UIA worker using single cross-process `FindAllBuildCache` per top-level window (up to 3 windows), strict center-in-cell ownership under `clip_rect`, wrapper pruning, and reading-order numbering. |
-| `interaction/gesture_controller.py` | Hand thread | State machine for open-hand move gate, thumb-index pinch cycling (with post-pinch click guard), and hold-debounced 1-finger click / 2-finger double-click (latched once per hold). |
+| `tracking/hand_tracker.py` | Hand thread | Shares `CameraCapture`, runs MediaPipe `HandLandmarker` (`num_hands=2`), emits `hand_count`/`open_hand_count`, downscales to max width `640`, supports `set_standby_only(bool)` (`~10 Hz` idle standby; `~15 Hz` idle while tracking). |
+| `interaction/element_detector.py` | UIA thread | COM/UIA worker using `GA_ROOT` top-level resolution (64-hop fallback), Desktop `SysListView32` (`Progman`/`WorkerW`) lookup, single cross-process `FindAllBuildCache` per window (up to 3), strict center-in-cell ownership under `clip_rect`, wrapper pruning with compact icon-tile exemption, and reading-order numbering. |
+| `interaction/gesture_controller.py` | Hand thread | `TwoHandStartDetector` (2 hands start / 2 open hands stop with hold & release latch) plus `GestureRecognizer` for open-hand move gate, **thumb + middle pinch** cycling, **thumb + index pinch** single click, and hold-debounced 1-finger click / 2-finger double-click (mutual `550 ms` release guards). |
 | `interaction/click_executor.py` | Main (Qt) | **Only** module permitted to dispatch Win32 `SendInput` left clicks; supports `enabled` flag and `dry_run` mode. |
 | `calibration/` | Main (Qt) | `regression.py` (`polynomial_deg2`, `ridge_gaze_only`, `ridge_linear`, `poly_ridge_pose`, `rbf_kernel_ridge`, drift correction, JSON-only), `calibrator.py` (9/16/25-pt calibration, saved `calibration_anchors`, 4-pt `DriftCalibrationSession`, MAD pruning, head-drift guidance, `CalibrationResultDialog` error heatmap), `accuracy_test.py`. |
 | `filters/one_euro.py` | Worker thread | `OneEuroFilter1D`, isotropic `OneEuroFilter2D` (single-pass per frame for accurate `dt` & velocity), and `GazeStabilizer` with **Zero-Shake Jump-and-Park**, `hold_ring_anchor()`, `snap_to_element()`, and optional open-hand / blink-to-move gating. |
@@ -97,5 +97,5 @@ Frames are passed **unflipped** into MediaPipe so anatomical left/right landmark
 ## OS Input Safety Isolation
 
 - Gaze tracking, overlays, dashboard, calibration, and desktop modules **never** call `SetCursorPos`, `mouse_event`, `SendInput`, `ShowCursor(False)`, `QCursor.setPos`, `pyautogui`, or `pynput`.
-- Only `interaction/click_executor.py` may dispatch `SendInput` left clicks — strictly opt-in via `InteractionSettings.enable_click_actions` (toggleable from dashboard and tray) on explicit hold-debounced 1-finger (click) or 2-finger (double-click) gestures.
+- Only `interaction/click_executor.py` may dispatch `SendInput` left clicks — strictly opt-in via `InteractionSettings.enable_click_actions` (toggleable from dashboard and tray) on explicit **thumb + index pinch**, hold-debounced **1-finger** (click), or **2-finger** (double-click) gestures.
 - Enforced automatically by `tests/test_overlay_and_safety.py`.

@@ -37,7 +37,7 @@
           <span>RELEASE <strong>v0.1.0</strong></span>
           <span>WINDOWS 10/11 x64</span>
           <span>100% OFFLINE</span>
-          <span>TESTS <strong>59/59</strong></span>
+          <span>TESTS <strong>63/63</strong></span>
         </p>
         <h1>Eye control,<br />without the <em>tremor.</em></h1>
         <p class="hero-copy">
@@ -85,7 +85,7 @@
         <div class="metric-lbl">4×4 held-out cell hit**</div>
       </div>
       <div class="metric">
-        <div class="metric-num">59<span>/59</span></div>
+        <div class="metric-num">63<span>/63</span></div>
         <div class="metric-lbl">Pytest &amp; safety audit</div>
       </div>
     </section>
@@ -100,14 +100,14 @@
           <code>420 ms</code> cubic smoothstep curve.
         </p>
         <p style="margin-top:14px;">
-          Click any cell—or trigger <strong>Pinch Step</strong>—to step through strictly one numbered item per pinch.
+          Click any cell—or trigger <strong>Middle Pinch Step</strong>—to step through strictly one numbered item per pinch.
         </p>
       </aside>
       <div>
         <div class="bench-controls">
           <button id="sim-toggle-grid" class="switch-btn" type="button">GRID: HIDDEN</button>
           <button id="sim-toggle-circle" class="switch-btn" type="button">CIRCLE: HIDDEN</button>
-          <button id="sim-pinch-btn" class="switch-btn on" type="button">PINCH STEP +1</button>
+          <button id="sim-pinch-btn" class="switch-btn on" type="button">MID PINCH +1</button>
           <span class="bench-meta">CELL <b id="sim-active-cell">R2C2</b> · ITEM <b id="sim-selected-item">—</b></span>
         </div>
         <div class="bench-frame">
@@ -133,7 +133,7 @@
         <a class="ledger-row" href="features.html">
           <span class="ledger-ix">02</span>
           <span class="ledger-title">System &amp; Gestures</span>
-          <span class="ledger-desc">MobileOne-S0 hybrid gaze, Jump-and-Park lock, batched UIA discovery, 5 pose-based hand actions.</span>
+          <span class="ledger-desc">MobileOne-S0 hybrid gaze, Jump-and-Park lock, Desktop + deep UIA discovery, 2-hand start/stop, middle-pinch cycle, index-pinch click.</span>
           <span class="ledger-arrow">→</span>
         </a>
         <a class="ledger-row" href="architecture.html">
@@ -175,8 +175,8 @@
           <code>ShowCursor(False)</code>, <code>QCursor.setPos</code>, <code>pyautogui</code>, or <code>pynput</code>.
         </p>
         <p style="margin:0 0 22px;color:var(--ink-soft);max-width:58ch;">
-          Only <code>interaction/click_executor.py</code> may dispatch opt-in left clicks—and strictly on an explicit,
-          hold-debounced 1-finger or 2-finger gesture. Automated on every CI run by <code>tests/test_overlay_and_safety.py</code>.
+          Only <code>interaction/click_executor.py</code> may dispatch opt-in left clicks—and strictly on an explicit
+          <strong>thumb + index pinch</strong>, hold-debounced 1-finger, or 2-finger gesture. Automated on every CI run by <code>tests/test_overlay_and_safety.py</code>.
         </p>
         <a class="u-link" href="https://github.com/PRN-6/EYE/blob/main/tests/test_overlay_and_safety.py" target="_blank" rel="noopener">Inspect safety audit test →</a>
       </div>

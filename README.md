@@ -4,11 +4,11 @@
 ![Python](https://img.shields.io/badge/python-3.10--3.12-3776AB)
 ![Offline](https://img.shields.io/badge/offline-100%25-success)
 ![Version](https://img.shields.io/badge/version-v0.1.0--prerelease-D4FF00?labelColor=171A21)
-![Tests](https://img.shields.io/badge/pytest-59%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/pytest-63%20passed-brightgreen)
 
 **EYE68** is a 100% offline Windows desktop application that tracks eye gaze using an ordinary laptop webcam and renders an **independent `#D4FF00` virtual cursor**, paired with **Jump-and-Park stabilization**, an optional **`4×4` Grid Mode**, a **batched UI Automation discovery ring**, and **opt-in hand-gesture clicking**.
 
-> **OS input safety isolation:** Gaze tracking, overlays, dashboard, calibration, and desktop modules **never** call `SetCursorPos`, `mouse_event`, `SendInput`, `ShowCursor(False)`, `QCursor.setPos`, `pyautogui`, or `pynput`. Only `interaction/click_executor.py` may dispatch opt-in `SendInput` left clicks on explicit hold-debounced 1-finger (click) or 2-finger (double-click) gestures (toggleable in Settings and the system tray). Enforced automatically by `tests/test_overlay_and_safety.py`.
+> **OS input safety isolation:** Gaze tracking, overlays, dashboard, calibration, and desktop modules **never** call `SetCursorPos`, `mouse_event`, `SendInput`, `ShowCursor(False)`, `QCursor.setPos`, `pyautogui`, or `pynput`. Only `interaction/click_executor.py` may dispatch opt-in `SendInput` left clicks on explicit **thumb + index pinch**, hold-debounced **1-finger** (click), or **2-finger** (double-click) gestures (toggleable in Settings and the system tray). Enforced automatically by `tests/test_overlay_and_safety.py`.
 
 ---
 
@@ -18,7 +18,7 @@
 - **Zero-shake Jump-and-Park stabilization** (`filters/one_euro.py`) — isotropic 2D One Euro Filter upgraded with rolling-median lock (`7` frames), deterministic cubic ease-out glide (`160 ms`), ring/element anchoring, blink freeze, tracking-loss fade, and outlier rejection.
 - **Calibration, error heatmap & quick drift fix** (`calibration/`) — DPI-aware 9-, 16- (default), and 25-point animated calibration, 4-point **Quick Drift Fix**, MAD outlier pruning, head-drift guidance, automatic comparison of **Polynomial (deg 2)**, **Ridge**, and **RBF KernelRidge** with target-grouped CV, per-target error heatmap dialog, and plain JSON profiles (no `pickle`).
 - **Invisible-by-default `4×4` Grid Snap** (`overlay/grid_overlay.py`) — **enabled by default** (`enabled=True`, `show_grid_overlay=False`, `show_circle=False`) for clutter-free targeting combining **calibration-anchored feature matching** (`CalibrationProfile.calibration_anchors`) with `cv_mean_px`-scaled circle-overlap area, `0.14` switch-margin + `220 ms` dwell hysteresis, `420 ms` smoothstep cursor glide, and full-cell UI scanning (plus a `24 px` dead-zone & `140 ms` glide when Grid Snap is OFF).
-- **Batched UIA discovery ring & hand gestures** (`interaction/`, `tracking/hand_tracker.py`, `overlay/discovery_overlay.py`) — single cross-process `FindAllBuildCache` per window (strict cell ownership in Grid Mode, up to `80` items/cell), non-overlapping numbered badges, toggleable circle outlines (`Show Circle`), open-hand unlock/steer (fist locks), pinch-to-cycle (1 step per deliberate pinch + `550 ms` guard), and hold-debounced 1-finger click / 2-finger double-click.
+- **Batched UIA discovery ring & hand gestures** (`interaction/`, `tracking/hand_tracker.py`, `overlay/discovery_overlay.py`) — single cross-process `FindAllBuildCache` per window with `GA_ROOT` resolution (64-hop fallback), Windows Desktop `SysListView32` (`Progman`/`WorkerW`) icon discovery, foreground-change re-scans + 1-shot `0.65 s` empty retry, strict cell ownership in Grid Mode (up to `80` items/cell), non-overlapping numbered badges, toggleable circle outlines (`Show Circle`), **2-hand start / 2-open-hand stop**, **1-open-hand** unlock/steer (fist locks), **thumb + middle pinch** to cycle (1 step per pinch), **thumb + index pinch** (or hold-debounced 1-finger) single click, and 2-finger double-click (`550 ms` mutual release guards).
 - **Native Windows desktop shell & installer** (`desktop/`, `config/paths.py`, `build.bat`, `installer.iss`) — single-instance guard, system tray (Quick toggles for Grid Mode, Show Grid Overlay, Show Circle & Click Actions), global emergency stop hotkey (`Ctrl+Alt+Shift+E`), opt-in per-user auto-start (`HKCU\...\Run`), multi-monitor DPI scaling, `%LOCALAPPDATA%\EYE68` storage, and Nuitka/PyInstaller + Inno Setup packaging.
 
 ---
@@ -108,7 +108,7 @@ EYE/
 ├── assets/                      # make_icon.py, eye68.png, eye68.ico
 ├── packaging/                   # eye68.spec, version_info.txt
 ├── models/                      # face_landmarker.task, hand_landmarker.task, mobileone_s0_gaze.onnx
-├── tests/                       # 8 modules, 59 passing tests incl. safety isolation audit
+├── tests/                       # 8 modules, 63 passing tests incl. safety isolation audit
 ├── docs/                        # Organized documentation (architecture/, guides/, reference/)
 ├── THIRD_PARTY_NOTICES.txt      # Bundled open-source component & model attributions
 └── .github/                     # CI, Windows release workflow, PR & issue templates
@@ -128,7 +128,7 @@ Start at **[docs/README.md](docs/README.md)**:
 - **[docs/reference/INTERACTION_AND_GESTURES.md](docs/reference/INTERACTION_AND_GESTURES.md)** — batched UIA discovery, gestures, click isolation
 - **[docs/reference/GRID_MODE.md](docs/reference/GRID_MODE.md)** — optional `R×C` grid overlay & overlap selection
 - **[docs/guides/DEVELOPMENT.md](docs/guides/DEVELOPMENT.md)** · **[docs/guides/PACKAGING_AND_RELEASE.md](docs/guides/PACKAGING_AND_RELEASE.md)**
-- **[docs/architecture/DECISIONS.md](docs/architecture/DECISIONS.md)** (ADRs 001–019) · **[docs/architecture/ROADMAP.md](docs/architecture/ROADMAP.md)**
+- **[docs/architecture/DECISIONS.md](docs/architecture/DECISIONS.md)** (ADRs 001–021) · **[docs/architecture/ROADMAP.md](docs/architecture/ROADMAP.md)**
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** · **[SECURITY.md](SECURITY.md)** · **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)**
 
 ---
@@ -139,7 +139,7 @@ Start at **[docs/README.md](docs/README.md)**:
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Latest run (2026-12-19): **`59 passed in 9.78s`**.
+Latest run (2026-12-20, `fix/desktop-element-discovery`): **`63 passed in 8.26s`**.
 
 ## License & Third-Party Notices
 

@@ -39,7 +39,7 @@ When `GridSettings.enabled` is `True`, `Eye68Controller` restricts scans strictl
 - `radius_override = active_cell.enclosing_radius_phys`
 - `max_elements_override = max(max_detected_elements, max_elements_per_cell)` (default `80`)
 
-`ElementDetector` enforces **strict center-in-cell ownership** (`cl <= ecx < cr and ct <= ecy < cb`) inside batched `FindAllBuildCache`, preventing neighboring cells' controls from bleeding in. `DiscoveryRingOverlay` anchors its status pill snugly below `clip_rect_phys`.
+`ElementDetector` resolves top-level windows via `GA_ROOT` (64-hop fallback), resolves Windows Desktop icons via `SysListView32` (`Progman`/`WorkerW`), and enforces **strict center-in-cell ownership** (`cl <= ecx < cr and ct <= ecy < cb`) inside batched `FindAllBuildCache`, preventing neighboring cells' controls from bleeding in. `main.py` also re-scans the active cell when an external foreground window changes (or retries once after `0.65 s` when `0` elements return mid-animation). `DiscoveryRingOverlay` anchors its status pill snugly below `clip_rect_phys`.
 
 ## 5. `GridSettings` Defaults (`config/settings.py`)
 
