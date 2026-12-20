@@ -1,4 +1,4 @@
-"""Hand gesture state machine: open hand to move, pinch to cycle, 1-finger click, 2-finger double-click."""
+"""Hand gesture state machine: open hand to move, index pinch to cycle, middle pinch / 1-finger click, 2-finger double-click."""
 
 from __future__ import annotations
 
@@ -60,13 +60,50 @@ def _is_thumb_closed(landmarks: np.ndarray, hand_scale: float) -> bool:
     return tip_to_pinky <= ip_to_pinky * 1.08 and tip_to_middle <= 0.72
 
 
+class TwoHandStartDetector:
+    """Triggers once when 2+ hands remain visible for ``hold_frames`` consecutive frames."""
+
+    def __init__(self, hold_frames: int = 4) -> None:
+        self.hold_frames = max(1, int(hold_frames))
+        self._streak = 0
+        self._latched = False
+        self._disarmed_until_ts = -1.0
+
+    def reset(self) -> None:
+        self._streak = 0
+        self._latched = False
+        self._disarmed_until_ts = -1.0
+
+    def disarm_until(self, timestamp: float) -> None:
+        self._streak = 0
+        self._latched = False
+        self._disarmed_until_ts = float(timestamp)
+
+    def update(self, hand_count: int, timestamp: float) -> bool:
+        ts = float(timestamp)
+        if ts < self._disarmed_until_ts:
+            self._streak = 0
+            return False
+        if int(hand_count) >= 2:
+            self._streak += 1
+            if not self._latched and self._streak >= self.hold_frames:
+                self._latched = True
+                self._streak = 0
+                return True
+            return False
+        self._streak = 0
+        self._latched = False
+        return False
+
+
 class GestureRecognizer:
     """Distinguishes cleanly between:
     1. Full open hand (4 fingers + thumb open) -> unlock & move cursor with eyes
     2. Thumb + Index touch (pinch)              -> ``PINCH_CYCLE`` (strictly 1 step per pinch)
-    3. Show 1 finger (index open; thumb, middle, ring, pinky ALL closed)
+    3. Thumb + Middle touch (pinch)             -> ``SINGLE_CLICK`` (strictly 1 click per pinch)
+    4. Show 1 finger (index open; thumb, middle, ring, pinky ALL closed)
        -> ``SINGLE_CLICK`` once per hold
-    4. Show 2 fingers (index + middle open; thumb, ring, pinky ALL closed)
+    5. Show 2 fingers (index + middle open; thumb, ring, pinky ALL closed)
        -> ``DOUBLE_CLICK`` once per hold
     """
 
@@ -75,6 +112,10 @@ class GestureRecognizer:
         self._pinch_closed = False
         self._pinch_close_streak = 0
         self._last_pinch_ts = -10.0
+
+        self._middle_pinch_closed = False
+        self._middle_pinch_close_streak = 0
+        self._last_middle_pinch_ts = -10.0
 
         self._one_finger_streak = 0
         self._two_finger_streak = 0
@@ -85,6 +126,7 @@ class GestureRecognizer:
         self._move_on_streak = 0
         self._move_off_streak = 0
         self.last_pinch_ratio: float = 1.0
+        self.last_middle_pinch_ratio: float = 1.0
         self.last_state_label: str = "No hand"
 
     @property
@@ -94,6 +136,8 @@ class GestureRecognizer:
     def reset(self) -> None:
         self._pinch_closed = False
         self._pinch_close_streak = 0
+        self._middle_pinch_closed = False
+        self._middle_pinch_close_streak = 0
         self._one_finger_streak = 0
         self._two_finger_streak = 0
         self._neutral_streak = 0
@@ -117,6 +161,8 @@ class GestureRecognizer:
         if landmarks_norm is None or landmarks_norm.shape[0] < 21:
             self._pinch_closed = False
             self._pinch_close_streak = 0
+            self._middle_pinch_closed = False
+            self._middle_pinch_close_streak = 0
             self._clear_click_streaks()
             self._neutral_streak = 0
             self._click_latched = False
@@ -142,8 +188,11 @@ class GestureRecognizer:
 
         thumb_tip = landmarks_norm[4]
         index_tip = landmarks_norm[8]
+        middle_tip = landmarks_norm[12]
         pinch_ratio = _dist2d(thumb_tip, index_tip) / hand_scale
+        middle_pinch_ratio = _dist2d(thumb_tip, middle_tip) / hand_scale
         self.last_pinch_ratio = pinch_ratio
+        self.last_middle_pinch_ratio = middle_pinch_ratio
 
         idx_ext = _is_finger_extended(landmarks_norm, 8, 6, 5)
         mid_ext = _is_finger_extended(landmarks_norm, 12, 10, 9)
@@ -183,6 +232,8 @@ class GestureRecognizer:
             # While steering with an open palm, block pinch-cycling and click poses cleanly.
             self._pinch_closed = False
             self._pinch_close_streak = 0
+            self._middle_pinch_closed = False
+            self._middle_pinch_close_streak = 0
             self._clear_click_streaks()
             self._neutral_streak = 0
             self._click_latched = True
@@ -215,14 +266,24 @@ class GestureRecognizer:
             and pinch_ratio >= min_open_ratio
         )
 
+        close_ratio = float(self.settings.pinch_close_ratio)
+        open_ratio = float(self.settings.pinch_open_ratio)
+        pinch_hold_req = max(1, int(self.settings.pinch_hold_frames))
+
         # --- Gesture 1: Thumb + Index pinch touch -> CYCLE_NEXT (strictly 1 step per pinch) ---
         # Ignore closed fists where the folded thumb happens to pass close to the curled index tip.
         if not self._pinch_closed:
-            if not fist_pose and pinch_ratio <= float(self.settings.pinch_close_ratio):
+            if (
+                not self._middle_pinch_closed
+                and not fist_pose
+                and pinch_ratio <= close_ratio
+                and pinch_ratio <= middle_pinch_ratio
+            ):
                 self._pinch_close_streak += 1
+                self._middle_pinch_close_streak = 0
                 self._clear_click_streaks()
                 if (
-                    self._pinch_close_streak >= max(1, int(self.settings.pinch_hold_frames))
+                    self._pinch_close_streak >= pinch_hold_req
                     and (ts - self._last_pinch_ts) * 1000.0 >= float(self.settings.pinch_cooldown_ms)
                 ):
                     self._pinch_closed = True
@@ -234,16 +295,60 @@ class GestureRecognizer:
             else:
                 self._pinch_close_streak = 0
         else:
-            if pinch_ratio >= float(self.settings.pinch_open_ratio):
+            if pinch_ratio >= open_ratio:
                 self._pinch_closed = False
                 self._last_pinch_ts = ts  # Start click-guard window from pinch release too.
 
-        # Guard against accidental 1-finger detection right after pinching/releasing thumb + index.
+        # Guard against accidental clicks right after pinching/releasing thumb + index or thumb + middle.
         click_guard_ms = float(getattr(self.settings, "post_pinch_click_guard_ms", 550.0))
         in_pinch_guard = (ts - self._last_pinch_ts) * 1000.0 < click_guard_ms
+        in_middle_pinch_guard = (ts - self._last_middle_pinch_ts) * 1000.0 < click_guard_ms
         hold_req = max(2, int(getattr(self.settings, "finger_click_hold_frames", 5)))
         release_req = max(1, int(getattr(self.settings, "finger_click_release_frames", 3)))
         cooldown_ok = (ts - self._last_click_ts) * 1000.0 >= float(self.settings.click_cooldown_ms)
+
+        # --- Gesture 1b: Thumb + Middle pinch touch -> SINGLE CLICK (strictly 1 click per pinch) ---
+        # Require not mid_closed so tucked-thumb 1-finger and fist poses never trigger a false pinch.
+        if not self._middle_pinch_closed:
+            if (
+                not self._pinch_closed
+                and not in_pinch_guard
+                and not fist_pose
+                and not mid_closed
+                and not one_finger_pose
+                and not two_finger_pose
+                and middle_pinch_ratio <= close_ratio
+                and middle_pinch_ratio < pinch_ratio - 0.05
+            ):
+                self._middle_pinch_close_streak += 1
+                self._clear_click_streaks()
+                self._neutral_streak = 0
+                if cooldown_ok and self._middle_pinch_close_streak >= pinch_hold_req:
+                    self._middle_pinch_closed = True
+                    self._middle_pinch_close_streak = 0
+                    self._last_middle_pinch_ts = ts
+                    self._last_click_ts = ts
+                    self._click_latched = True
+                    self.last_state_label = "MIDDLE PINCH → SINGLE CLICK"
+                    return GestureEvent(
+                        GestureEventType.SINGLE_CLICK,
+                        ts,
+                        middle_pinch_ratio,
+                        False,
+                        self.last_state_label,
+                    )
+                self.last_state_label = (
+                    f"Middle pinch click ({self._middle_pinch_close_streak}/{pinch_hold_req})"
+                )
+                return GestureEvent(GestureEventType.NONE, ts, middle_pinch_ratio, False, self.last_state_label)
+            self._middle_pinch_close_streak = 0
+        else:
+            if middle_pinch_ratio >= open_ratio:
+                self._middle_pinch_closed = False
+                self._last_middle_pinch_ts = ts  # Start click-guard window from pinch release too.
+
+        any_pinch_closed = self._pinch_closed or self._middle_pinch_closed
+        any_pinch_guard = in_pinch_guard or in_middle_pinch_guard
 
         # --- Gesture 2 & 3: 1 finger = SINGLE CLICK once, 2 fingers = DOUBLE CLICK once ---
         if open_hand_pose:
@@ -251,7 +356,7 @@ class GestureRecognizer:
             self._clear_click_streaks()
             self._neutral_streak = 0
             self.last_state_label = "OPEN HAND (hold to move)"
-        elif not self._pinch_closed and not in_pinch_guard and two_finger_pose:
+        elif not any_pinch_closed and not any_pinch_guard and two_finger_pose:
             self._one_finger_streak = 0
             self._neutral_streak = 0
             self._two_finger_streak += 1
@@ -265,7 +370,7 @@ class GestureRecognizer:
                 if self._click_latched
                 else f"2-finger double-click ({self._two_finger_streak}/{hold_req})"
             )
-        elif not self._pinch_closed and not in_pinch_guard and one_finger_pose:
+        elif not any_pinch_closed and not any_pinch_guard and one_finger_pose:
             self._two_finger_streak = 0
             self._neutral_streak = 0
             self._one_finger_streak += 1
@@ -281,15 +386,17 @@ class GestureRecognizer:
             )
         else:
             self._clear_click_streaks()
-            if not self._pinch_closed and not in_pinch_guard:
+            if not any_pinch_closed and not any_pinch_guard:
                 self._neutral_streak += 1
                 if self._neutral_streak >= release_req:
                     self._click_latched = False
             else:
                 self._neutral_streak = 0
-            if self._pinch_closed:
+            if self._middle_pinch_closed:
+                self.last_state_label = "Middle pinched (release to click again)"
+            elif self._pinch_closed:
                 self.last_state_label = "Pinched (release to cycle again)"
-            elif idx_ext and not open_hand_pose and not in_pinch_guard and pinch_ratio >= min_open_ratio:
+            elif idx_ext and not open_hand_pose and not any_pinch_guard and pinch_ratio >= min_open_ratio:
                 missing: list[str] = []
                 if not thumb_closed:
                     missing.append("thumb")
