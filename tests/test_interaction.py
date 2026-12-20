@@ -19,17 +19,25 @@ def _hand_pose(
     pinch_dist: float = 0.25,
     index_tip_y: float = 0.25,
     others_curled: bool = True,
+    thumb_closed: bool = False,
 ) -> np.ndarray:
     """Build a synthetic 21-point normalized hand skeleton (scale = wrist->middle_mcp = 0.20)."""
     lms = np.zeros((21, 3), dtype=np.float32)
     lms[0] = (0.50, 0.80, 0.0)  # wrist
     lms[9] = (0.50, 0.60, 0.0)  # middle MCP (scale = 0.20)
+    # Realistic thumb joints (CMC=1, MCP=2, IP=3, TIP=4).
+    lms[1] = (0.44, 0.75, 0.0)
+    lms[2] = (0.40, 0.70, 0.0)
+    lms[3] = (0.39, 0.65, 0.0)
     # Index finger extended upward.
     lms[5] = (0.45, 0.60, 0.0)
     lms[6] = (0.45, 0.48, 0.0)
     lms[8] = (0.45, index_tip_y, 0.0)
-    # Thumb tip positioned pinch_dist from index tip horizontally.
-    lms[4] = (0.45 - pinch_dist, index_tip_y + 0.01, 0.0)
+    # Thumb tip either tucked cleanly across the palm or positioned pinch_dist from index tip.
+    if thumb_closed:
+        lms[4] = (0.51, 0.59, 0.0)
+    else:
+        lms[4] = (0.45 - pinch_dist, index_tip_y + 0.01, 0.0)
     # Middle, ring, pinky either curled near palm or extended.
     for mcp, pip, tip, x in [(9, 10, 12, 0.50), (13, 14, 16, 0.55), (17, 18, 20, 0.60)]:
         lms[mcp] = (x, 0.60, 0.0)
@@ -206,13 +214,13 @@ def test_one_finger_single_click_and_two_finger_double_click_fire_once() -> None
         click_cooldown_ms=250.0,
     )
     rec = GestureRecognizer(cfg)
-    one_finger = _hand_pose(pinch_dist=0.16, index_tip_y=0.25, others_curled=True)
-    two_fingers = _hand_pose(pinch_dist=0.16, index_tip_y=0.25, others_curled=True)
+    one_finger = _hand_pose(index_tip_y=0.25, others_curled=True, thumb_closed=True)
+    two_fingers = _hand_pose(index_tip_y=0.25, others_curled=True, thumb_closed=True)
     two_fingers[12] = (0.50, 0.25, 0.0)  # middle finger extended too
-    fist = _hand_pose(pinch_dist=0.12, index_tip_y=0.62, others_curled=True)
+    fist = _hand_pose(index_tip_y=0.62, others_curled=True, thumb_closed=True)
 
     t = 0.0
-    # Hold 1 finger -> SINGLE_CLICK fires EXACTLY ONCE on frame 4!
+    # Hold strict 1 finger (only index open; thumb, middle, ring, pinky closed) -> fires ONCE on frame 4!
     events = []
     for _ in range(15):
         t += 0.033
@@ -221,11 +229,11 @@ def test_one_finger_single_click_and_two_finger_double_click_fire_once() -> None
     assert events[3] == GestureEventType.SINGLE_CLICK
     assert GestureEventType.DOUBLE_CLICK not in events
 
-    # Lower / close into fist to reset latch.
+    # Lower / close into fist to reset latch (must NOT falsely trigger PINCH_CYCLE!).
     t += 0.10
-    rec.update(fist, t)
+    assert rec.update(fist, t).event_type == GestureEventType.NONE
     t += 0.10
-    rec.update(fist, t)
+    assert rec.update(fist, t).event_type == GestureEventType.NONE
 
     # Brief 1-finger transition (2 frames) into 2 fingers -> ONLY DOUBLE_CLICK fires once!
     events2 = []
@@ -238,6 +246,58 @@ def test_one_finger_single_click_and_two_finger_double_click_fire_once() -> None
     assert GestureEventType.SINGLE_CLICK not in events2
     assert events2.count(GestureEventType.DOUBLE_CLICK) == 1
     assert events2[5] == GestureEventType.DOUBLE_CLICK
+
+
+def test_click_gestures_reject_open_thumb_and_half_open_fingers() -> None:
+    cfg = InteractionSettings(
+        one_finger_min_pinch_ratio=0.55,
+        finger_click_hold_frames=3,
+        finger_click_release_frames=2,
+        click_cooldown_ms=100.0,
+    )
+    rec = GestureRecognizer(cfg)
+    t = 0.0
+
+    # "L" shape: index open + middle/ring/pinky closed, BUT thumb is splayed open -> MUST NOT click!
+    l_shape = _hand_pose(pinch_dist=0.16, index_tip_y=0.25, others_curled=True, thumb_closed=False)
+    for _ in range(8):
+        t += 0.033
+        ev = rec.update(l_shape, t)
+        assert ev.event_type == GestureEventType.NONE
+    assert "thumb" in rec.last_state_label.lower()
+
+    # Half-open middle finger (dist(tip, wrist) ≈ 1.07 * dist(pip, wrist)) -> MUST NOT click!
+    half_middle = _hand_pose(index_tip_y=0.25, others_curled=True, thumb_closed=True)
+    half_middle[12] = (0.50, 0.495, 0.0)
+    for _ in range(8):
+        t += 0.033
+        assert rec.update(half_middle, t).event_type == GestureEventType.NONE
+    assert "middle" in rec.last_state_label.lower()
+
+    # Ring finger slightly open -> MUST NOT click for 1-finger OR 2-finger!
+    ring_open = _hand_pose(index_tip_y=0.25, others_curled=True, thumb_closed=True)
+    ring_open[16] = (0.55, 0.48, 0.0)
+    for _ in range(8):
+        t += 0.033
+        assert rec.update(ring_open, t).event_type == GestureEventType.NONE
+    ring_open[12] = (0.50, 0.25, 0.0)  # 2 fingers + ring half-open
+    for _ in range(8):
+        t += 0.033
+        assert rec.update(ring_open, t).event_type == GestureEventType.NONE
+
+    # Pinky slightly open -> MUST NOT click!
+    pinky_open = _hand_pose(index_tip_y=0.25, others_curled=True, thumb_closed=True)
+    pinky_open[20] = (0.60, 0.48, 0.0)
+    for _ in range(8):
+        t += 0.033
+        assert rec.update(pinky_open, t).event_type == GestureEventType.NONE
+
+    # 2 fingers + thumb splayed open -> MUST NOT double-click!
+    two_thumb_open = _hand_pose(pinch_dist=0.16, index_tip_y=0.25, others_curled=True, thumb_closed=False)
+    two_thumb_open[12] = (0.50, 0.25, 0.0)
+    for _ in range(8):
+        t += 0.033
+        assert rec.update(two_thumb_open, t).event_type == GestureEventType.NONE
 
 
 def test_open_hand_gesture_unlocks_and_fist_locks_cleanly() -> None:

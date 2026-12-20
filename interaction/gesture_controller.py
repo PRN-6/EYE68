@@ -32,15 +32,32 @@ def _dist2d(a: np.ndarray, b: np.ndarray) -> float:
     return float(math.hypot(float(a[0] - b[0]), float(a[1] - b[1])))
 
 
-def _is_finger_extended(landmarks: np.ndarray, tip: int, pip: int, wrist: int = 0) -> bool:
-    return _dist2d(landmarks[tip], landmarks[wrist]) > _dist2d(landmarks[pip], landmarks[wrist]) * 1.12
+def _is_finger_extended(landmarks: np.ndarray, tip: int, pip: int, mcp: int, wrist: int = 0) -> bool:
+    """True only when a finger is clearly opened straight away from palm and wrist."""
+    return (
+        _dist2d(landmarks[tip], landmarks[wrist]) > _dist2d(landmarks[pip], landmarks[wrist]) * 1.12
+        and _dist2d(landmarks[tip], landmarks[mcp]) > _dist2d(landmarks[pip], landmarks[mcp]) * 1.20
+    )
 
 
 def _is_finger_closed(landmarks: np.ndarray, tip: int, pip: int, mcp: int, wrist: int = 0) -> bool:
+    """True only when a finger is curled closed toward the palm (rejects half-open fingers)."""
     return (
         _dist2d(landmarks[tip], landmarks[wrist]) <= _dist2d(landmarks[pip], landmarks[wrist]) * 1.05
         and _dist2d(landmarks[tip], landmarks[mcp]) <= _dist2d(landmarks[pip], landmarks[mcp]) * 1.30
     )
+
+
+def _is_thumb_closed(landmarks: np.ndarray, hand_scale: float) -> bool:
+    """True when the thumb is tucked/closed against the palm rather than splayed outward."""
+    thumb_ip = landmarks[3]
+    thumb_tip = landmarks[4]
+    middle_mcp = landmarks[9]
+    pinky_mcp = landmarks[17]
+    ip_to_pinky = _dist2d(thumb_ip, pinky_mcp)
+    tip_to_pinky = _dist2d(thumb_tip, pinky_mcp)
+    tip_to_middle = _dist2d(thumb_tip, middle_mcp) / hand_scale
+    return tip_to_pinky <= ip_to_pinky * 1.08 and tip_to_middle <= 0.72
 
 
 def is_open_hand_pose(landmarks: np.ndarray, pinch_open_ratio: float) -> bool:
@@ -50,10 +67,10 @@ def is_open_hand_pose(landmarks: np.ndarray, pinch_open_ratio: float) -> bool:
     hand_scale = max(_dist2d(landmarks[0], landmarks[9]), 1e-4)
     pinch_ratio = _dist2d(landmarks[4], landmarks[8]) / hand_scale
     return bool(
-        _is_finger_extended(landmarks, 8, 6)
-        and _is_finger_extended(landmarks, 12, 10)
-        and _is_finger_extended(landmarks, 16, 14)
-        and _is_finger_extended(landmarks, 20, 18)
+        _is_finger_extended(landmarks, 8, 6, 5)
+        and _is_finger_extended(landmarks, 12, 10, 9)
+        and _is_finger_extended(landmarks, 16, 14, 13)
+        and _is_finger_extended(landmarks, 20, 18, 17)
         and pinch_ratio >= float(pinch_open_ratio)
     )
 
@@ -106,11 +123,13 @@ class TwoHandStartDetector:
 
 class GestureRecognizer:
     """Distinguishes cleanly between:
-    1. Full open hand (4 fingers + thumb open)     -> unlock & move cursor with eyes
-    2. Thumb + Index + Middle pinch (3-finger)     -> ``PINCH_CYCLE`` (strictly 1 step per pinch)
-    3. Thumb + Index pinch ONLY (middle apart)     -> ``SINGLE_CLICK`` (strictly 1 click per pinch)
-    4. Show 1 finger (index only)                  -> ``SINGLE_CLICK`` once per hold
-    5. Show 2 fingers (index + middle only)        -> ``DOUBLE_CLICK`` once per hold
+    1. Full open hand (4 fingers + thumb open) -> unlock & move cursor with eyes
+    2. Thumb + Index + Middle pinch (3-finger) -> ``PINCH_CYCLE`` (strictly 1 step per pinch)
+    3. Thumb + Index pinch ONLY (middle apart) -> ``SINGLE_CLICK`` (strictly 1 click per pinch)
+    4. Show 1 finger (index open; thumb, middle, ring, pinky ALL closed)
+       -> ``SINGLE_CLICK`` once per hold
+    5. Show 2 fingers (index + middle open; thumb, ring, pinky ALL closed)
+       -> ``DOUBLE_CLICK`` once per hold
     """
 
     def __init__(self, settings: InteractionSettings) -> None:
@@ -200,15 +219,16 @@ class GestureRecognizer:
         self.last_pinch_ratio = pinch_ratio
         self.last_middle_pinch_ratio = middle_pinch_ratio
 
-        idx_ext = _is_finger_extended(landmarks_norm, 8, 6)
-        mid_ext = _is_finger_extended(landmarks_norm, 12, 10)
-        rng_ext = _is_finger_extended(landmarks_norm, 16, 14)
-        pnk_ext = _is_finger_extended(landmarks_norm, 20, 18)
+        idx_ext = _is_finger_extended(landmarks_norm, 8, 6, 5)
+        mid_ext = _is_finger_extended(landmarks_norm, 12, 10, 9)
+        rng_ext = _is_finger_extended(landmarks_norm, 16, 14, 13)
+        pnk_ext = _is_finger_extended(landmarks_norm, 20, 18, 17)
 
         idx_closed = _is_finger_closed(landmarks_norm, 8, 6, 5)
         mid_closed = _is_finger_closed(landmarks_norm, 12, 10, 9)
         rng_closed = _is_finger_closed(landmarks_norm, 16, 14, 13)
         pnk_closed = _is_finger_closed(landmarks_norm, 20, 18, 17)
+        thumb_closed = _is_thumb_closed(landmarks_norm, hand_scale)
         fist_pose = bool(idx_closed and mid_closed and rng_closed and pnk_closed)
 
         # --- Gesture 0: Full Open Hand (all 4 fingers extended, thumb separated) -> UNLOCK & MOVE ---
@@ -247,8 +267,23 @@ class GestureRecognizer:
             )
 
         min_open_ratio = float(self.settings.one_finger_min_pinch_ratio)
-        one_finger_pose = bool(idx_ext and not mid_ext and not rng_ext and not pnk_ext and pinch_ratio >= min_open_ratio)
-        two_finger_pose = bool(idx_ext and mid_ext and not rng_ext and not pnk_ext and pinch_ratio >= min_open_ratio)
+        # Strict click poses: only the required finger(s) open and EVERY other finger + thumb closed.
+        one_finger_pose = bool(
+            idx_ext
+            and mid_closed
+            and rng_closed
+            and pnk_closed
+            and thumb_closed
+            and pinch_ratio >= min_open_ratio
+        )
+        two_finger_pose = bool(
+            idx_ext
+            and mid_ext
+            and rng_closed
+            and pnk_closed
+            and thumb_closed
+            and pinch_ratio >= min_open_ratio
+        )
 
         close_ratio = float(self.settings.pinch_close_ratio)
         open_ratio = float(self.settings.pinch_open_ratio)
@@ -387,6 +422,20 @@ class GestureRecognizer:
                 self.last_state_label = "3-finger pinched (release both to cycle again)"
             elif self._pinch_closed:
                 self.last_state_label = "Index pinched (release to click again)"
+            elif idx_ext and not open_hand_pose and not any_pinch_guard and pinch_ratio >= min_open_ratio:
+                missing: list[str] = []
+                if not thumb_closed:
+                    missing.append("thumb")
+                if not mid_ext and not mid_closed:
+                    missing.append("middle")
+                if not rng_closed:
+                    missing.append("ring")
+                if not pnk_closed:
+                    missing.append("pinky")
+                if missing:
+                    self.last_state_label = f"Close {', '.join(missing)} to click"
+                else:
+                    self.last_state_label = f"Hand visible (idx={pinch_ratio:.2f}, mid={middle_pinch_ratio:.2f})"
             else:
                 self.last_state_label = f"Hand visible (idx={pinch_ratio:.2f}, mid={middle_pinch_ratio:.2f})"
 
