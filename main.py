@@ -51,7 +51,7 @@ from desktop.startup import get_startup_enabled, set_startup_enabled
 from desktop.tray import Eye68TrayIcon
 from interaction.click_executor import ClickExecutor
 from interaction.element_detector import DetectedElement, ElementDetector
-from interaction.gesture_controller import GestureEventType
+from interaction.gesture_controller import GestureEventType, TwoHandStartDetector
 from overlay.discovery_overlay import DiscoveryRingOverlay
 from overlay.grid_overlay import (
     CalibrationAnchor,
@@ -295,6 +295,9 @@ class Eye68Controller(QObject):
         self._pending_grid_cell: GridCell | None = None
         self._pending_grid_since_ts: float = 0.0
         self._last_scanned_grid_cell_idx: int | None = None
+        self._last_scan_fg_hwnd: int = 0
+        self._empty_rescan_after_ts: float = 0.0
+        self._empty_rescan_count: int = 0
         self._grid_anchors: list[CalibrationAnchor] = []
         self._grid_anchor_sigma: float = 1.3
         self._grid_cv_mean_px: float = 0.0
@@ -315,6 +318,14 @@ class Eye68Controller(QObject):
         self._last_frame_id = -1
         self._last_camera_state = CameraState.STOPPED
         self._is_shutting_down = False
+        self._two_hand_starter = TwoHandStartDetector(
+            hold_frames=int(self.settings.interaction.two_hand_start_hold_frames)
+        )
+        self._standby_active = False
+        self._standby_last_hand_ts = -1.0
+        self._standby_timer = QTimer(self)
+        self._standby_timer.setInterval(80)
+        self._standby_timer.timeout.connect(self._on_standby_tick)
 
         self._refresh_monitors_ui()
         self._load_active_profile()
@@ -450,7 +461,7 @@ class Eye68Controller(QObject):
             self._acc_window.session.cancel()
             self._acc_window.hide()
             self._acc_window = None
-        self.stop_tracking(status_label="EMERGENCY STOP")
+        self.stop_tracking(status_label="EMERGENCY STOP", rearm_standby=False)
         self.tray.notify("EYE68 Tracking Disabled", "Stopped via emergency keyboard shortcut.")
 
     def _on_startup_toggled(self, enabled: bool) -> None:
@@ -540,6 +551,9 @@ class Eye68Controller(QObject):
         self._selected_element_idx = -1
         self._active_scan_id = 0
         self._last_scanned_grid_cell_idx = None
+        self._last_scan_fg_hwnd = 0
+        self._empty_rescan_after_ts = 0.0
+        self._empty_rescan_count = 0
         self._ring_radius_phys = float(self.settings.interaction.ring_radius_px)
         self.pipeline.release_ring_hold()
         self.discovery_overlay.clear()
@@ -608,6 +622,24 @@ class Eye68Controller(QObject):
             clip_rect=clip_rect,
         )
 
+    @staticmethod
+    def _current_external_fg_hwnd() -> int | None:
+        """Return foreground HWND when it belongs to another process (None for EYE68/non-Win32)."""
+        if sys.platform != "win32":
+            return None
+        try:
+            import win32gui
+            import win32process
+
+            hwnd = int(win32gui.GetForegroundWindow() or 0)
+            if hwnd:
+                _, pid = win32process.GetWindowThreadProcessId(hwnd)
+                if int(pid) == os.getpid():
+                    return None
+            return hwnd
+        except Exception:
+            return None
+
     def _trigger_scan_for_current_mode(
         self,
         fallback_x: float,
@@ -615,6 +647,9 @@ class Eye68Controller(QObject):
         *,
         hold_anchor: bool = True,
     ) -> None:
+        ext_fg = self._current_external_fg_hwnd()
+        if ext_fg is not None:
+            self._last_scan_fg_hwnd = ext_fg
         if self.settings.grid.enabled and self._active_grid_cell is not None:
             cell = self._active_grid_cell
             cx, cy = cell.center_phys
@@ -716,6 +751,67 @@ class Eye68Controller(QObject):
             self.tray.notify("EYE68 started", "Running in the system tray.")
         else:
             self.dashboard.show()
+        if self.settings.interaction.two_hand_start_enabled:
+            self._start_two_hand_standby()
+
+    def _start_two_hand_standby(self, cooldown_sec: float = 0.0) -> None:
+        if self.pipeline.is_running or self._is_shutting_down:
+            return
+        if not self.settings.interaction.two_hand_start_enabled:
+            return
+        if not self.settings.tracking.resolved_model_path().is_file():
+            return
+        if not self.settings.interaction.resolved_hand_model_path().is_file():
+            logger.warning("2-hand auto-start skipped: hand_landmarker.task not found")
+            return
+        self._two_hand_starter.hold_frames = max(1, int(self.settings.interaction.two_hand_start_hold_frames))
+        self._two_hand_starter.reset()
+        if cooldown_sec > 0.0:
+            self._two_hand_starter.disarm_until(time.perf_counter() + float(cooldown_sec))
+        self._standby_last_hand_ts = -1.0
+        self._standby_active = True
+        self.hand_tracker.set_standby_only(True)
+        self.pipeline.camera.start()
+        self.hand_tracker.start()
+        self._standby_timer.start()
+        self.dashboard.set_running_state(False, "STANDBY (2 HANDS)")
+        self.tray.set_running(False, "Standby — 2 hands to start")
+
+    def _stop_two_hand_standby(self, *, stop_camera: bool) -> None:
+        self._standby_timer.stop()
+        self._standby_active = False
+        self.hand_tracker.set_standby_only(False)
+        if stop_camera:
+            self.hand_tracker.stop()
+            self.pipeline.camera.stop()
+
+    def _on_standby_tick(self) -> None:
+        if not self._standby_active or self.pipeline.is_running or self._is_shutting_down:
+            self._standby_timer.stop()
+            return
+        if not self.settings.interaction.two_hand_start_enabled:
+            self._stop_two_hand_standby(stop_camera=True)
+            self.dashboard.set_running_state(False, "STOPPED")
+            self.tray.set_running(False, "Stopped")
+            return
+        err = self.hand_tracker.last_error
+        if err:
+            logger.warning("2-hand standby stopped: %s", err)
+            self._stop_two_hand_standby(stop_camera=True)
+            self.dashboard.set_running_state(False, "STOPPED")
+            self.tray.set_running(False, "Stopped")
+            return
+        snap = self.hand_tracker.get_latest_snapshot()
+        if snap is None or snap.timestamp_sec == self._standby_last_hand_ts:
+            return
+        self._standby_last_hand_ts = snap.timestamp_sec
+        if self._two_hand_starter.update(snap.hand_count, snap.timestamp_sec):
+            logger.info("Two hands detected — starting EYE68 tracking")
+            self.tray.notify("EYE68 Tracking Started", "Detected 2 hands — eye tracking is now active.")
+            self.start_tracking()
+            return
+        label = "STANDBY (1/2 HANDS)" if snap.hand_count == 1 else "STANDBY (2 HANDS)"
+        self.dashboard.set_running_state(False, label)
 
     def start_tracking(self) -> None:
         model_path = self.settings.tracking.resolved_model_path()
@@ -726,6 +822,8 @@ class Eye68Controller(QObject):
                 "Re-run setup.bat (or setup_windows.ps1) to install face_landmarker.task for offline use.",
             )
             return
+        # Transition smoothly from 2-hand standby without closing/reopening the webcam.
+        self._stop_two_hand_standby(stop_camera=False)
         self._last_frame_id = -1
         self._active_grid_cell = None
         self._active_grid_frac = 0.0
@@ -739,13 +837,16 @@ class Eye68Controller(QObject):
             self.grid_overlay.update_state(-1, 0.0, circle_phys=None, is_steering=False)
         if self.settings.interaction.enable_hand_gestures:
             self.hand_tracker.start()
+        else:
+            self.hand_tracker.stop()
         self.element_detector.start()
         self._poll_timer.start()
         self.dashboard.set_running_state(True, "TRACKING")
         self.tray.set_running(True, "Tracking")
 
-    def stop_tracking(self, status_label: str = "STOPPED") -> None:
+    def stop_tracking(self, status_label: str = "STOPPED", *, rearm_standby: bool | None = None) -> None:
         self._poll_timer.stop()
+        self._stop_two_hand_standby(stop_camera=False)
         self.hand_tracker.stop()
         self.pipeline.set_move_gesture_active(False, time.perf_counter())
         self._clear_discovery_ring()
@@ -757,8 +858,16 @@ class Eye68Controller(QObject):
         self.grid_overlay.hide_overlay()
         self.pipeline.stop()
         self.overlay.hide()
-        self.dashboard.set_running_state(False, status_label)
-        self.tray.set_running(False, status_label.title())
+        should_rearm = (
+            (self.settings.interaction.two_hand_start_enabled and status_label not in ("EMERGENCY STOP", "ERROR"))
+            if rearm_standby is None
+            else bool(rearm_standby)
+        )
+        if should_rearm and not self._is_shutting_down:
+            self._start_two_hand_standby(cooldown_sec=2.0)
+        else:
+            self.dashboard.set_running_state(False, status_label)
+            self.tray.set_running(False, status_label.title())
 
     def start_calibration(
         self,
@@ -1029,6 +1138,13 @@ class Eye68Controller(QObject):
                 self.hand_tracker.start()
             else:
                 self.hand_tracker.stop()
+        else:
+            if self.settings.interaction.two_hand_start_enabled and not self._standby_active:
+                self._start_two_hand_standby()
+            elif not self.settings.interaction.two_hand_start_enabled and self._standby_active:
+                self._stop_two_hand_standby(stop_camera=True)
+                self.dashboard.set_running_state(False, "STOPPED")
+                self.tray.set_running(False, "Stopped")
         self.settings.save()
 
     def _on_tick(self) -> None:
@@ -1058,6 +1174,13 @@ class Eye68Controller(QObject):
                 self._ring_scanning = False
                 self._detected_elements = elems
                 self._selected_element_idx = -1
+                if elems:
+                    self._empty_rescan_after_ts = 0.0
+                    self._empty_rescan_count = 0
+                elif self.settings.grid.enabled and self._empty_rescan_count < 1:
+                    # Retry once after 650 ms in case a minimize/desktop transition was mid-flight.
+                    self._empty_rescan_after_ts = now_ui + 0.65
+                    self._empty_rescan_count += 1
                 if self._ring_hold_anchor:
                     # Re-pin cursor at the ring center right as scan completes so glancing at
                     # newly highlighted element boxes inside the ring never shifts the cursor.
@@ -1279,7 +1402,32 @@ class Eye68Controller(QObject):
             ):
                 cur_cell = self._active_grid_cell
                 cell_changed = cur_cell.index != prev_cell_idx
-                if cell_changed or self._last_scanned_grid_cell_idx != cur_cell.index:
+                if cell_changed:
+                    self._empty_rescan_after_ts = 0.0
+                    self._empty_rescan_count = 0
+                ext_fg = self._current_external_fg_hwnd()
+                fg_changed = (
+                    ext_fg is not None
+                    and ext_fg != self._last_scan_fg_hwnd
+                    and not self._ring_scanning
+                    and not stab.is_element_locked
+                )
+                empty_retry_due = (
+                    self._empty_rescan_after_ts > 0.0
+                    and now_ui >= self._empty_rescan_after_ts
+                    and not self._ring_scanning
+                )
+                if (
+                    cell_changed
+                    or self._last_scanned_grid_cell_idx != cur_cell.index
+                    or fg_changed
+                    or empty_retry_due
+                ):
+                    if fg_changed:
+                        self._empty_rescan_after_ts = 0.0
+                        self._empty_rescan_count = 0
+                    elif empty_retry_due:
+                        self._empty_rescan_after_ts = 0.0
                     self._trigger_scan_for_current_mode(
                         cur_cell.center_phys[0],
                         cur_cell.center_phys[1],
@@ -1347,6 +1495,7 @@ class Eye68Controller(QObject):
             return
         self._is_shutting_down = True
         self._poll_timer.stop()
+        self._stop_two_hand_standby(stop_camera=False)
         self.hotkey.unregister()
         self.tray.hide()
         if self._cal_window is not None:

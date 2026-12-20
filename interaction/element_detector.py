@@ -62,6 +62,61 @@ _UIA_SELECTION_ITEM_PID = 30036
 _UIA_TOGGLE_PID = 30041
 _TREE_SCOPE_DESCENDANTS = 4
 
+# Windows Desktop shell container classes. Bare WorkerW / #32769 / Progman should never
+# be passed directly to FindAllBuildCache; resolve the Desktop SysListView32 instead.
+_DESKTOP_SHELL_CLASSES = frozenset({"Progman", "WorkerW", "SHELLDLL_DefView", "SysListView32", "#32769"})
+_DESKTOP_CONTAINER_CLASSES = frozenset({"Progman", "WorkerW", "SHELLDLL_DefView", "#32769"})
+_GA_ROOT = 2
+
+
+def _find_desktop_listview_hwnd() -> int:
+    """Find the active Windows Desktop icon list-view (SysListView32) under Progman or WorkerW."""
+    if sys.platform != "win32":
+        return 0
+    try:
+        import win32gui
+    except Exception:
+        return 0
+
+    try:
+        progman = win32gui.FindWindow("Progman", None)
+        if progman:
+            def_view = win32gui.FindWindowEx(progman, 0, "SHELLDLL_DefView", None)
+            if def_view:
+                lv = win32gui.FindWindowEx(def_view, 0, "SysListView32", None)
+                if lv:
+                    return int(lv)
+    except Exception:
+        pass
+
+    # Fallback for Win10/11 desktop configurations where SHELLDLL_DefView is hosted under WorkerW.
+    found: list[int] = []
+    visible_found: list[int] = []
+
+    def _enum_cb(hwnd: int, _extra: object) -> bool:
+        try:
+            cls = win32gui.GetClassName(hwnd)
+            if cls in ("WorkerW", "Progman"):
+                def_view = win32gui.FindWindowEx(hwnd, 0, "SHELLDLL_DefView", None)
+                if def_view:
+                    lv = win32gui.FindWindowEx(def_view, 0, "SysListView32", None)
+                    if lv:
+                        found.append(int(lv))
+                        if win32gui.IsWindowVisible(def_view) and win32gui.IsWindowVisible(lv):
+                            visible_found.append(int(lv))
+        except Exception:
+            pass
+        return True
+
+    try:
+        win32gui.EnumWindows(_enum_cb, None)
+    except Exception:
+        pass
+
+    if visible_found:
+        return visible_found[0]
+    return found[0] if found else 0
+
 
 @dataclass(frozen=True)
 class DetectedElement:
@@ -182,8 +237,10 @@ def _dedupe_and_sort(
                 continue
         # Pattern-less ListItem/DataItem rows that are wide or tall are almost always
         # static Chromium/Electron markdown bullets rather than clickable items.
+        # Keep compact named icon tiles (e.g. Windows Desktop icons ~94x107 px).
         if ctype in ("ListItem", "DataItem") and pattern_flags is not None and not has_pat:
-            if (r - l) > 360 or (b - t) > 46 or not name:
+            is_compact_icon_tile = (r - l) <= 160 and (b - t) <= 140 and bool(name)
+            if not is_compact_icon_tile and ((r - l) > 360 or (b - t) > 46 or not name):
                 continue
         kept.append(cand)
 
@@ -344,9 +401,35 @@ class ElementDetector:
             offsets.append((math.cos(ang) * radius * 0.80, math.sin(ang) * radius * 0.80))
         return offsets
 
-    def _top_level_window_for(self, ctrl) -> object | None:
+    def _top_level_window_for(self, ctrl, auto=None) -> object | None:
+        # Fast path on Windows: GetAncestor(GA_ROOT) avoids truncating deep Chromium/Electron
+        # DOM trees at an arbitrary UIA parent-walk depth.
+        if sys.platform == "win32" and auto is not None:
+            try:
+                hwnd = int(getattr(ctrl, "NativeWindowHandle", 0) or 0)
+            except Exception:
+                hwnd = 0
+            if hwnd:
+                try:
+                    import win32gui
+                    import win32process
+
+                    root_hwnd = int(win32gui.GetAncestor(hwnd, _GA_ROOT) or 0)
+                    if root_hwnd:
+                        _, root_pid = win32process.GetWindowThreadProcessId(root_hwnd)
+                        if int(root_pid) == self._own_pid:
+                            return None
+                        root_cls = win32gui.GetClassName(root_hwnd) or ""
+                        if root_cls == "#32769":
+                            return None
+                        top = auto.ControlFromHandle(root_hwnd)
+                        if top is not None:
+                            return top
+                except Exception:
+                    pass
+
         cur = ctrl
-        for _ in range(18):
+        for _ in range(64):
             try:
                 parent = cur.GetParentControl()
                 if parent is None:
@@ -357,7 +440,7 @@ class ElementDetector:
             except Exception:
                 break
         try:
-            if cur is None or cur.ProcessId == self._own_pid:
+            if cur is None or cur.ProcessId == self._own_pid or cur.ClassName == "#32769":
                 return None
         except Exception:
             return None
@@ -415,6 +498,11 @@ class ElementDetector:
         for win in windows[:3]:
             if (time.perf_counter() - t0) > 0.55:
                 break
+            try:
+                if (win.ClassName or "") == "#32769":
+                    continue
+            except Exception:
+                pass
             try:
                 arr = win.Element.FindAllBuildCache(_TREE_SCOPE_DESCENDANTS, full_cond, cache)
             except Exception as exc:
@@ -489,6 +577,15 @@ class ElementDetector:
         # Discover the exact top-level window(s) beneath the circle / cell (up to 3).
         top_windows: dict[tuple[int, ...], object] = {}
         hit_controls: list[object] = []
+        hit_desktop = False
+        desktop_lv_hwnd = 0
+
+        def _get_desktop_lv_hwnd() -> int:
+            nonlocal desktop_lv_hwnd
+            if desktop_lv_hwnd == 0:
+                desktop_lv_hwnd = _find_desktop_listview_hwnd()
+            return desktop_lv_hwnd
+
         for dx, dy in offsets:
             if (time.perf_counter() - t0) > 0.25:
                 break
@@ -505,12 +602,48 @@ class ElementDetector:
             except Exception:
                 continue
             hit_controls.append(ctrl)
-            top = self._top_level_window_for(ctrl)
-            if top is not None:
+            try:
+                ctrl_cls = ctrl.ClassName or ""
+            except Exception:
+                ctrl_cls = ""
+            if ctrl_cls in _DESKTOP_CONTAINER_CLASSES:
+                hit_desktop = True
+                continue
+            top = self._top_level_window_for(ctrl, auto=auto)
+            if top is None:
+                if ctrl_cls == "SysListView32":
+                    lv = _get_desktop_lv_hwnd()
+                    try:
+                        if lv and int(getattr(ctrl, "NativeWindowHandle", 0) or 0) == lv:
+                            hit_desktop = True
+                    except Exception:
+                        pass
+                continue
+            try:
+                top_cls = top.ClassName or ""
+            except Exception:
+                top_cls = ""
+            if top_cls in _DESKTOP_SHELL_CLASSES:
+                hit_desktop = True
+                continue
+            try:
+                rid = tuple(top.GetRuntimeId() or ())
+                if rid and rid not in top_windows:
+                    top_windows[rid] = top
+            except Exception:
+                pass
+
+        # Include Windows Desktop SysListView32 directly whenever any probe touched the desktop
+        # shell (Progman/WorkerW/SHELLDLL_DefView/#32769) or no app window was found.
+        if hit_desktop or not top_windows:
+            lv = _get_desktop_lv_hwnd()
+            if lv:
                 try:
-                    rid = tuple(top.GetRuntimeId() or ())
-                    if rid and rid not in top_windows:
-                        top_windows[rid] = top
+                    lv_ctrl = auto.ControlFromHandle(lv)
+                    if lv_ctrl is not None and lv_ctrl.ProcessId != self._own_pid:
+                        rid = tuple(lv_ctrl.GetRuntimeId() or ())
+                        if rid and rid not in top_windows:
+                            top_windows[rid] = lv_ctrl
                 except Exception:
                     pass
 
