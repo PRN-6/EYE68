@@ -295,6 +295,32 @@ def test_element_dedupe_drops_patternless_wrappers_and_numbers_all_rows() -> Non
     assert [e.element_id for e in elems] == list(range(1, 9))
 
 
+def test_element_dedupe_keeps_compact_desktop_icon_tiles_without_patterns() -> None:
+    raw = [
+        # Windows Desktop icon ListItems (~94x107 px) with pattern_flags=False (e.g. fallback BFS).
+        ("DaVinci Resolve", "ListItem", 12, 390, 106, 497),
+        ("uTorrent Web", "ListItem", 232, 390, 326, 477),
+        # Tall/wide static Chromium markdown bullet row with no pattern -> still dropped.
+        ("Static markdown paragraph row", "ListItem", 500, 390, 990, 450),
+        # Unnamed pattern-less ListItem -> still dropped.
+        ("", "ListItem", 120, 390, 210, 480),
+        # Moderately wide pattern-less ListItem (>160 px wide, >46 px tall) -> still dropped.
+        ("Wide non-icon row", "ListItem", 12, 500, 212, 560),
+    ]
+    flags = {
+        (12, 390, 106, 497, "ListItem"): False,
+        (232, 390, 326, 477, "ListItem"): False,
+        (500, 390, 990, 450, "ListItem"): False,
+        (120, 390, 210, 480, "ListItem"): False,
+        (12, 500, 212, 560, "ListItem"): False,
+    }
+    elems = _dedupe_and_sort(raw, cx=240, cy=405, max_elements=60, pattern_flags=flags)
+    # Center y: uTorrent Web = 433.5 (18 px bucket 24), DaVinci Resolve = 443.5 (bucket 25).
+    assert [e.name for e in elems] == ["uTorrent Web", "DaVinci Resolve"]
+    assert [e.element_id for e in elems] == [1, 2]
+
+
+
 def test_discovery_overlay_places_non_overlapping_numbered_badges() -> None:
     from PySide6.QtCore import QRectF
     from PySide6.QtWidgets import QApplication
