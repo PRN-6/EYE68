@@ -12,11 +12,11 @@ import argparse
 import ctypes
 import json
 import logging
-import math
 import os
 import sys
 import threading
 import time
+from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
@@ -58,7 +58,6 @@ from overlay.grid_overlay import (
     GridCell,
     GridOverlay,
     build_calibration_anchors,
-    select_best_grid_cell,
     select_grid_cell_calibrated,
 )
 from overlay.virtual_cursor import VirtualCursorOverlay, get_win32_ex_style
@@ -109,7 +108,7 @@ def _configure_logging() -> Path:
     return log_path
 
 
-def _run_self_test(app: QApplication, output_path: str = "") -> int:
+def _run_self_test(app: QApplication, output_path: str = "", *, no_camera: bool = False) -> int:
     """Verify bundled runtime libraries, model loading, camera, tray, overlay, and data dir."""
     import numpy as np
     import onnxruntime as ort
@@ -155,6 +154,20 @@ def _run_self_test(app: QApplication, output_path: str = "") -> int:
     except Exception as exc:
         record("onnxruntime", False, str(exc))
 
+    # Verify actual bundled models on synthetic input without enabling capture.
+    try:
+        path = settings.tracking.resolved_gaze_onnx_path()
+        if path.is_file():
+            engine = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+            tensor = engine.get_inputs()[0]
+            output = engine.run(None, {tensor.name: np.zeros(tensor.shape, dtype=np.float32)})
+            valid = len(output) == 2 and all(a.shape == (1, 90) and np.isfinite(a).all() for a in output)
+            record("neural_gaze", valid, str(path))
+        else:
+            results["checks"]["neural_gaze"] = {"skipped": True, "detail": "Using iris fallback"}
+    except Exception as exc:
+        record("neural_gaze", False, str(exc))
+
     # 4. MediaPipe Face Landmarker model loading & inference check.
     try:
         model_p = settings.tracking.resolved_model_path()
@@ -169,7 +182,7 @@ def _run_self_test(app: QApplication, output_path: str = "") -> int:
     # 5. Transparent click-through virtual cursor overlay + Win32 style check.
     try:
         screen = ScreenInfo.from_qscreen(app.primaryScreen())
-        overlay = VirtualCursorOverlay(settings.overlay, screen)
+        overlay = VirtualCursorOverlay(replace(settings.overlay, enabled=True), screen)
         overlay.update_cursor_physical(
             screen.physical_width * 0.5,
             screen.physical_height * 0.5,
@@ -208,25 +221,28 @@ def _run_self_test(app: QApplication, output_path: str = "") -> int:
     except Exception as exc:
         record("system_tray", False, str(exc))
 
-    # 7. Webcam capture check (non-fatal if VM has no physical webcam).
-    try:
-        cap = CameraCapture(settings.camera)
-        cap.start()
-        deadline = time.perf_counter() + 3.5
-        got = None
-        while time.perf_counter() < deadline:
-            got = cap.get_latest_frame()
-            if got is not None:
-                break
-            time.sleep(0.05)
-        info = cap.active_device_info
-        cap.stop()
-        results["checks"]["webcam"] = {
-            "ok": got is not None,
-            "detail": info if got is not None else "No webcam frame received (may be absent in headless VM)",
-        }
-    except Exception as exc:
-        results["checks"]["webcam"] = {"ok": False, "detail": str(exc)}
+    if no_camera:
+        results["checks"]["webcam"] = {"skipped": True}
+    else:
+        # 7. Webcam capture check (non-fatal if VM has no physical webcam).
+        try:
+            cap = CameraCapture(settings.camera)
+            cap.start()
+            deadline = time.perf_counter() + 3.5
+            got = None
+            while time.perf_counter() < deadline:
+                got = cap.get_latest_frame()
+                if got is not None:
+                    break
+                time.sleep(0.05)
+            info = cap.active_device_info
+            cap.stop()
+            results["checks"]["webcam"] = {
+                "ok": got is not None,
+                "detail": info if got is not None else "No webcam frame received (may be absent in headless VM)",
+            }
+        except Exception as exc:
+            results["checks"]["webcam"] = {"ok": False, "detail": str(exc)}
 
     results["all_required_passed"] = ok_all
     target = Path(output_path) if output_path else (settings.reports_dir / "selftest.json")
@@ -308,6 +324,7 @@ class Eye68Controller(QObject):
             bool(self.settings.grid.scan_full_cell),
         )
         self._last_grid_render_key: tuple[Any, ...] | None = None
+        self._last_motion = self._motion_signature()
         self._cursor_phys: tuple[float, float] = (
             self.screen_info.physical_width * 0.5,
             self.screen_info.physical_height * 0.5,
@@ -315,7 +332,7 @@ class Eye68Controller(QObject):
 
         self._cal_window: CalibrationWindow | None = None
         self._acc_window: AccuracyTestWindow | None = None
-        self._last_frame_id = -1
+        self._last_sample_time = None
         self._last_camera_state = CameraState.STOPPED
         self._is_shutting_down = False
         self._two_hand_starter = TwoHandStartDetector(
@@ -324,6 +341,7 @@ class Eye68Controller(QObject):
         self._two_hand_stopper = TwoHandStartDetector(hold_frames=5, min_hold_sec=0.55)
         self._stop_last_hand_ts = -1.0
         self._standby_active = False
+        self._emergency_stopped = False
         self._standby_last_hand_ts = -1.0
         self._standby_timer = QTimer(self)
         self._standby_timer.setInterval(80)
@@ -338,6 +356,7 @@ class Eye68Controller(QObject):
 
         # 60 Hz UI poll reads only the latest TrackingSnapshot (zero queue accumulation).
         self._poll_timer = QTimer(self)
+        self._poll_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._poll_timer.setInterval(16)
         self._poll_timer.timeout.connect(self._on_tick)
 
@@ -381,6 +400,8 @@ class Eye68Controller(QObject):
         self._on_active_screen_geometry_changed()
 
     def _on_active_screen_geometry_changed(self, *_: object) -> None:
+        self._cancel_sessions()
+        self._clear_discovery_ring()
         self.screen_info = ScreenInfo.from_qscreen(self.qscreen)
         self.pipeline.set_screen(self.screen_info)
         self.overlay.update_settings(self.settings.overlay, self.screen_info)
@@ -455,14 +476,7 @@ class Eye68Controller(QObject):
 
     def _on_emergency_hotkey(self) -> None:
         logger.info("Emergency stop hotkey triggered: disabling tracking immediately")
-        if self._cal_window is not None:
-            self._cal_window.session.cancel()
-            self._cal_window.hide()
-            self._cal_window = None
-        if self._acc_window is not None:
-            self._acc_window.session.cancel()
-            self._acc_window.hide()
-            self._acc_window = None
+        self._emergency_stopped = True
         self.stop_tracking(status_label="EMERGENCY STOP", rearm_standby=False)
         self.tray.notify("EYE68 Tracking Disabled", "Stopped via emergency keyboard shortcut.")
 
@@ -488,7 +502,6 @@ class Eye68Controller(QObject):
     def _tray_toggle_overlay(self) -> None:
         new_state = not self.settings.overlay.enabled
         self.dashboard.btn_overlay.setChecked(new_state)
-        self.dashboard.btn_overlay.setText("Hide Virtual Cursor" if new_state else "Show Virtual Cursor")
         self._on_overlay_toggled(new_state)
         self.settings.save()
 
@@ -558,6 +571,7 @@ class Eye68Controller(QObject):
         self._empty_rescan_count = 0
         self._ring_radius_phys = float(self.settings.interaction.ring_radius_px)
         self.pipeline.release_ring_hold()
+        self.pipeline.release_element_lock()
         self.discovery_overlay.clear()
 
     def _trigger_discovery_scan(
@@ -597,9 +611,20 @@ class Eye68Controller(QObject):
                 time.perf_counter(),
             )
 
+        # UI Automation uses global desktop pixels. Qt on Windows keeps
+        # screen origins in native desktop coordinates, even at mixed DPI.
+        ox, oy = self.screen_info.logical_x, self.screen_info.logical_y
+        desktop_clip = None
+        if clip_rect is not None:
+            l, t, r, b = clip_rect
+            desktop_clip = (l + ox, t + oy, r + ox, b + oy)
+
         def _on_done(rid: int, elems: list[DetectedElement]) -> None:
+            local = [replace(el, left=el.left - ox, top=el.top - oy,
+                             right=el.right - ox, bottom=el.bottom - oy) for el in elems]
             with self._scan_lock:
-                self._pending_scan = (rid, elems)
+                if rid == self._active_scan_id:
+                    self._pending_scan = (rid, local)
 
         self.discovery_overlay.update_state(
             center_phys=self._ring_center_phys,
@@ -616,12 +641,12 @@ class Eye68Controller(QObject):
         )
         self.element_detector.request_scan(
             request_id=scan_id,
-            center_x=center_x,
-            center_y=center_y,
+            center_x=center_x + ox,
+            center_y=center_y + oy,
             radius_px=self._ring_radius_phys,
             max_elements=max_el,
             callback=_on_done,
-            clip_rect=clip_rect,
+            clip_rect=desktop_clip,
         )
 
     @staticmethod
@@ -655,14 +680,13 @@ class Eye68Controller(QObject):
         if self.settings.grid.enabled and self._active_grid_cell is not None:
             cell = self._active_grid_cell
             cx, cy = cell.center_phys
-            # Always restrict Grid Mode scans strictly to elements inside THIS grid cell only,
-            # and never truncate dense cells at the legacy 12-item free-ring default!
+            full_cell = self.settings.grid.scan_full_cell
             self._last_scanned_grid_cell_idx = cell.index
             self._trigger_discovery_scan(
                 cx,
                 cy,
-                radius_override=cell.enclosing_radius_phys,
-                clip_rect=cell.rect_tuple,
+                radius_override=cell.enclosing_radius_phys if full_cell else None,
+                clip_rect=cell.rect_tuple if full_cell else None,
                 hold_anchor=hold_anchor,
                 max_elements_override=max(
                     int(self.settings.interaction.max_detected_elements),
@@ -708,8 +732,12 @@ class Eye68Controller(QObject):
         if 0 <= self._selected_element_idx < len(self._detected_elements):
             tx, ty = self._detected_elements[self._selected_element_idx].center_phys
         else:
-            tx, ty = self._cursor_phys
-        fired = self.click_executor.click(tx, ty, double=double)
+            tx, ty = self.overlay.displayed_position if self.overlay.isVisible() else self._cursor_phys
+            tx, ty = self.screen_info.clamp_physical(tx, ty)
+        if self.screen_info.clamp_physical(tx, ty) != (tx, ty):
+            return
+        fired = self.click_executor.click(tx + self.screen_info.logical_x, ty + self.screen_info.logical_y,
+                                          double=double)
         if fired:
             self.discovery_overlay.trigger_ripple(tx, ty, double=double)
 
@@ -717,6 +745,9 @@ class Eye68Controller(QObject):
         self._last_camera_state = state
 
     def _refresh_grid_anchors(self) -> None:
+        self._clear_discovery_ring()
+        self._active_grid_cell = self._pending_grid_cell = None
+        self._last_grid_render_key = None
         self._grid_anchors, self._grid_anchor_sigma, self._grid_cv_mean_px = build_calibration_anchors(
             self.pipeline.profile
         )
@@ -731,6 +762,8 @@ class Eye68Controller(QObject):
     def _load_active_profile(self) -> None:
         name = self.settings.calibration.active_profile_name
         if not name:
+            self.pipeline.set_profile(None)
+            self.dashboard.show_profile(None)
             self._refresh_grid_anchors()
             return
         try:
@@ -740,9 +773,12 @@ class Eye68Controller(QObject):
             self.dashboard.show_profile(prof)
             logger.info("Loaded calibration profile '%s'", name)
         except FileNotFoundError:
+            self.pipeline.set_profile(None)
             self._refresh_grid_anchors()
             self.dashboard.show_profile(None)
         except Exception as exc:
+            self.pipeline.set_profile(None)
+            self.dashboard.refresh_profiles(select_name="")
             logger.warning("Failed loading profile '%s': %s", name, exc)
             self._refresh_grid_anchors()
             self.dashboard.show_profile(None)
@@ -753,13 +789,17 @@ class Eye68Controller(QObject):
             self.tray.notify("EYE68 started", "Running in the system tray.")
         else:
             self.dashboard.show()
-        if self.settings.interaction.two_hand_start_enabled:
+        if self._standby_enabled():
             self._start_two_hand_standby()
+
+    def _standby_enabled(self) -> bool:
+        return (not self._emergency_stopped and self.settings.interaction.enable_hand_gestures
+                and self.settings.interaction.two_hand_start_enabled)
 
     def _start_two_hand_standby(self, cooldown_sec: float = 0.0, *, require_release: bool = False) -> None:
         if self.pipeline.is_running or self._is_shutting_down:
             return
-        if not self.settings.interaction.two_hand_start_enabled:
+        if not self._standby_enabled():
             return
         if not self.settings.tracking.resolved_model_path().is_file():
             return
@@ -794,7 +834,7 @@ class Eye68Controller(QObject):
         if not self._standby_active or self.pipeline.is_running or self._is_shutting_down:
             self._standby_timer.stop()
             return
-        if not self.settings.interaction.two_hand_start_enabled:
+        if not self._standby_enabled():
             self._stop_two_hand_standby(stop_camera=True)
             self.dashboard.set_running_state(False, "STOPPED")
             self.tray.set_running(False, "Stopped")
@@ -827,6 +867,7 @@ class Eye68Controller(QObject):
                 "Re-run setup.bat (or setup_windows.ps1) to install face_landmarker.task for offline use.",
             )
             return
+        self._emergency_stopped = False
         # Transition smoothly from 2-hand standby without closing/reopening the webcam.
         self._stop_two_hand_standby(stop_camera=False)
         self._two_hand_stopper.reset()
@@ -835,7 +876,7 @@ class Eye68Controller(QObject):
             require_release=from_two_hands,
         )
         self._stop_last_hand_ts = -1.0
-        self._last_frame_id = -1
+        self._last_sample_time = None
         self._active_grid_cell = None
         self._active_grid_frac = 0.0
         self._pending_grid_cell = None
@@ -855,6 +896,12 @@ class Eye68Controller(QObject):
         self.dashboard.set_running_state(True, "TRACKING")
         self.tray.set_running(True, "Tracking")
 
+    def _cancel_sessions(self) -> None:
+        if self._cal_window is not None:
+            self._cal_window.close()
+        if self._acc_window is not None:
+            self._acc_window.close()
+
     def stop_tracking(
         self,
         status_label: str = "STOPPED",
@@ -863,6 +910,7 @@ class Eye68Controller(QObject):
         require_standby_release: bool = False,
     ) -> None:
         self._poll_timer.stop()
+        self._cancel_sessions()
         self._stop_two_hand_standby(stop_camera=False)
         self.hand_tracker.stop()
         self.pipeline.set_move_gesture_active(False, time.perf_counter())
@@ -876,15 +924,14 @@ class Eye68Controller(QObject):
         self.pipeline.stop()
         self.overlay.hide()
         should_rearm = (
-            (self.settings.interaction.two_hand_start_enabled and status_label not in ("EMERGENCY STOP", "ERROR"))
+            (self._standby_enabled() and status_label not in ("EMERGENCY STOP", "ERROR"))
             if rearm_standby is None
             else bool(rearm_standby)
         )
+        self.dashboard.set_running_state(False, status_label)
+        self.tray.set_running(False, status_label.title())
         if should_rearm and not self._is_shutting_down:
             self._start_two_hand_standby(cooldown_sec=2.0, require_release=require_standby_release)
-        else:
-            self.dashboard.set_running_state(False, status_label)
-            self.tray.set_running(False, status_label.title())
 
     def start_calibration(
         self,
@@ -895,6 +942,8 @@ class Eye68Controller(QObject):
         initial_buffers: list[TargetSampleBuffer] | None = None,
         subset_target_ids: list[int] | None = None,
     ) -> None:
+        if self._cal_window is not None or self._acc_window is not None:
+            return
         if not self.pipeline.is_running:
             self.start_tracking()
             if not self.pipeline.is_running:
@@ -942,6 +991,8 @@ class Eye68Controller(QObject):
                 f"Active profile '{prof.name}' was calibrated with '{prof.backend_name}', "
                 f"but the current engine is '{self.pipeline.backend.name}'. Please recalibrate first.",
             )
+            return
+        if self._cal_window is not None or self._acc_window is not None:
             return
         if not self.pipeline.is_running:
             self.start_tracking()
@@ -1010,22 +1061,21 @@ class Eye68Controller(QObject):
             self.start_calibration(grid_points=profile.grid_points, profile_name=profile.name)
 
     def _on_gaze_backend_changed(self, requested: str) -> None:
-        self.settings.tracking.gaze_backend = requested
-        self.settings.save()
+        previous = self.settings.tracking.gaze_backend
+        self._cancel_sessions()
         try:
             active = self.pipeline.set_backend(requested)
-            logger.info("Switched gaze backend to '%s'", active)
-            prof = self.pipeline.profile
-            if prof is not None and prof.backend_name != active:
-                QMessageBox.information(
-                    self.dashboard,
-                    "Recalibration Needed",
-                    f"Switched gaze engine to '{active}'.\n\n"
-                    f"Active profile '{prof.name}' was trained on '{prof.backend_name}'. "
-                    "Click Calibrate / Recalibrate to train a matching profile for the new engine.",
-                )
         except Exception as exc:
+            combo = self.dashboard.cmb_backend
+            combo.blockSignals(True)
+            combo.setCurrentIndex(combo.findData(previous))
+            combo.blockSignals(False)
             self.dashboard.show_error("Gaze Engine Error", str(exc))
+            return
+        self.settings.tracking.gaze_backend = requested
+        self.settings.save()
+        self._load_active_profile()
+        logger.info("Switched gaze backend to '%s'", active)
 
     def _on_calibration_failed(self, message: str) -> None:
         self._cal_window = None
@@ -1035,10 +1085,8 @@ class Eye68Controller(QObject):
         self._cal_window = None
 
     def start_accuracy_test(self, condition_label: str, num_targets: int) -> None:
-        if not self.pipeline.is_running:
-            self.start_tracking()
-            if not self.pipeline.is_running:
-                return
+        if self._cal_window is not None or self._acc_window is not None:
+            return
         prof = self.pipeline.profile
         if prof is None:
             self.dashboard.show_error(
@@ -1046,15 +1094,22 @@ class Eye68Controller(QObject):
                 "Run calibration first so the accuracy test measures your calibrated model.",
             )
             return
+        if not self.pipeline.is_running:
+            self.start_tracking()
+            if not self.pipeline.is_running:
+                return
         self.overlay.hide()
         self.grid_overlay.hide_overlay()
+        self._clear_discovery_ring()
         session = AccuracyTestSession(
             screen=self.screen_info,
             model_name=prof.model.model_name,
             num_targets=num_targets,
             condition_label=condition_label,
         )
-        win = AccuracyTestWindow(session, target_screen=self.qscreen, accent_hex=self.settings.overlay.color_hex)
+        win = AccuracyTestWindow(session, target_screen=self.qscreen, accent_hex=self.settings.overlay.color_hex,
+                                 filter_settings=self.settings.filter)
+        win.test_failed.connect(self._on_accuracy_failed)
         win.test_completed.connect(self._on_accuracy_completed)
         win.test_cancelled.connect(self._on_accuracy_cancelled)
         self._acc_window = win
@@ -1078,6 +1133,10 @@ class Eye68Controller(QObject):
             f"Saved report:\n{path}",
         )
 
+    def _on_accuracy_failed(self, message: str) -> None:
+        self._acc_window = None
+        self.dashboard.show_error("Accuracy test incomplete", message)
+
     def _on_accuracy_cancelled(self) -> None:
         self._acc_window = None
 
@@ -1086,13 +1145,19 @@ class Eye68Controller(QObject):
         self.overlay.update_settings(self.settings.overlay, self.screen_info)
 
     def _on_camera_changed(self, device_index: int) -> None:
-        self.settings.camera.device_index = device_index
+        self.settings.camera.device_index = device_index if device_index >= 0 else None
         self.settings.save()
-        if self.pipeline.is_running:
-            self.pipeline.switch_camera(device_index)
+        if self.pipeline.camera.is_running:
+            self._cancel_sessions()
+            self._clear_discovery_ring()
+            self._active_grid_cell = self._pending_grid_cell = None
+            self.pipeline.set_profile(self.pipeline.profile)
+            self.pipeline.switch_camera(self.settings.camera.device_index)
 
     def _on_profile_selected(self, name: str) -> None:
         if not name:
+            self.settings.calibration.active_profile_name = ""
+            self.settings.save()
             self.pipeline.set_profile(None)
             self._refresh_grid_anchors()
             self.dashboard.show_profile(None)
@@ -1105,6 +1170,8 @@ class Eye68Controller(QObject):
             self.settings.calibration.active_profile_name = prof.name
             self.settings.save()
         except Exception as exc:
+            current = self.pipeline.profile
+            self.dashboard.refresh_profiles(select_name=current.name if current else "")
             self.dashboard.show_error("Profile Load Error", str(exc))
 
     def _on_profile_deleted(self, name: str) -> None:
@@ -1117,6 +1184,11 @@ class Eye68Controller(QObject):
             self.settings.save()
         self.dashboard.refresh_profiles(select_name="")
 
+    def _motion_signature(self) -> tuple[bool, bool, bool]:
+        f = self.settings.filter
+        return (f.open_hand_move_enabled and self.settings.interaction.enable_hand_gestures,
+                f.blink_to_move_enabled, f.fixation_lock_enabled)
+
     def _on_settings_changed(self) -> None:
         self.pipeline.apply_filter_settings()
         self.overlay.update_settings(self.settings.overlay, self.screen_info)
@@ -1128,7 +1200,9 @@ class Eye68Controller(QObject):
             int(self.settings.grid.cols),
             bool(self.settings.grid.scan_full_cell),
         )
-        grid_changed = grid_sig != self._last_grid_sig
+        motion = self._motion_signature()
+        grid_changed = grid_sig != self._last_grid_sig or motion != self._last_motion
+        self._last_motion = motion
         self._last_grid_sig = grid_sig
         self.tray.set_grid_mode_checked(bool(self.settings.grid.enabled))
         self.tray.set_grid_visibility_checked(bool(self.settings.grid.show_grid_overlay))
@@ -1156,9 +1230,9 @@ class Eye68Controller(QObject):
             else:
                 self.hand_tracker.stop()
         else:
-            if self.settings.interaction.two_hand_start_enabled and not self._standby_active:
+            if self._standby_enabled() and not self._standby_active:
                 self._start_two_hand_standby()
-            elif not self.settings.interaction.two_hand_start_enabled and self._standby_active:
+            elif not self._standby_enabled() and self._standby_active:
                 self._stop_two_hand_standby(stop_camera=True)
                 self.dashboard.set_running_state(False, "STOPPED")
                 self.tray.set_running(False, "Stopped")
@@ -1171,7 +1245,13 @@ class Eye68Controller(QObject):
             self.dashboard.show_error("Tracking Error", err)
             return
 
-        if self._last_camera_state in (CameraState.RECONNECTING, CameraState.ERROR):
+        if (self._last_camera_state == CameraState.ERROR
+                and (self._cal_window is not None or self._acc_window is not None)):
+            self._cancel_sessions()
+            self.dashboard.show_error("Camera unavailable", self.pipeline.camera_status_message)
+            return
+
+        if self._last_camera_state in (CameraState.CONNECTING, CameraState.RECONNECTING, CameraState.ERROR):
             self.dashboard.set_running_state(True, self._last_camera_state.value.upper())
             self.tray.set_running(True, self._last_camera_state.value.title())
         elif self.pipeline.is_running:
@@ -1220,6 +1300,10 @@ class Eye68Controller(QObject):
 
         # Sync open-hand move gesture -> unlocks eye movement (fist / lowered = locked dead-still!).
         hand_snap = self.hand_tracker.get_latest_snapshot()
+        if hand_snap and (now_ui - hand_snap.timestamp_sec > 0.35 or not self.settings.interaction.enable_hand_gestures):
+            hand_snap = None
+        if self.hand_tracker.last_error and self.settings.filter.open_hand_move_enabled and self.settings.interaction.enable_hand_gestures:
+            self.dashboard.select_motion("free")
         # Two open hands held steady -> stop tracking back into standby (requires hand release to avoid bounce).
         if (
             hand_snap is not None
@@ -1247,32 +1331,42 @@ class Eye68Controller(QObject):
             self.pipeline.set_move_gesture_active(hand_steering, now_ui)
             # In free-cursor mode, hide the discovery ring while actively steering.
             # In Grid Mode, keep the current cell's numbered elements visible until you move cells!
-            if hand_steering and self._ring_active and not self.settings.grid.enabled:
-                self._clear_discovery_ring()
+            if hand_steering and self._ring_active:
+                if not self.settings.grid.enabled:
+                    self._clear_discovery_ring()
+                elif self._selected_element_idx >= 0:
+                    self._selected_element_idx = -1
+                    self.discovery_overlay.update_state(
+                        center_phys=self._ring_center_phys, radius_phys=self._ring_radius_phys,
+                        elements=self._detected_elements, selected_index=-1, scanning=self._ring_scanning,
+                        clip_rect_phys=self._ring_clip_rect_phys,
+                    )
 
-        # Drain hand gesture events (pinch cycle + one-finger click / double-click).
-        if (
-            self._cal_window is None
-            and self._acc_window is None
-            and self.settings.interaction.enable_hand_gestures
-            and not hand_steering
-        ):
-            for ev in self.hand_tracker.drain_events(now_ui):
+        # Always drain events, including while testing. Never replay a stale
+        # click after a blink, camera dropout, dialog or movement gesture.
+        snap = self.pipeline.get_latest_snapshot()
+        fresh = bool(snap and snap.features and snap.features.is_valid
+                     and not snap.stabilized.is_outlier and now_ui - snap.timestamp_sec < 0.25)
+        events = self.hand_tracker.drain_events(now_ui)
+        if (fresh and self._last_sample_time is not None and self._cal_window is None and self._acc_window is None
+                and self.settings.interaction.enable_hand_gestures and not hand_steering
+                and not self.app.activeModalWidget()):
+            for ev in events:
+                if now_ui - ev.timestamp > 0.35:
+                    continue
                 if ev.event_type == GestureEventType.PINCH_CYCLE:
                     self._handle_pinch_cycle(now_ui)
                 elif ev.event_type == GestureEventType.SINGLE_CLICK:
                     self._handle_finger_click(double=False)
                 elif ev.event_type == GestureEventType.DOUBLE_CLICK:
                     self._handle_finger_click(double=True)
-        elif hand_steering:
-            # Discard any stale queued tap/pinch events while actively steering with open hand.
-            self.hand_tracker.drain_events(now_ui)
 
-        snap = self.pipeline.get_latest_snapshot()
         if snap is None:
+            self.overlay.hide()
             return
 
-        is_new_frame = snap.frame_id != self._last_frame_id
+        is_new_frame = snap.timestamp_sec != self._last_sample_time
+        self._last_sample_time = snap.timestamp_sec
         cell_prefix = (
             f"{self._active_grid_cell.label} • "
             if self.settings.grid.enabled and self._active_grid_cell is not None
@@ -1288,22 +1382,19 @@ class Eye68Controller(QObject):
             else:
                 elem_text = f"{cell_prefix}{len(self._detected_elements)} detected (3-finger pinch to cycle)"
 
+        in_session = self._cal_window is not None or self._acc_window is not None
         if is_new_frame:
-            self._last_frame_id = snap.frame_id
             self.dashboard.update_telemetry(snap, hand_snapshot=hand_snap, elements_text=elem_text)
-            if self.pipeline.is_running:
+            if self.pipeline.is_running and snap.frame_bgr is not None:
                 self.tray.set_running(True, f"Tracking ({snap.processing_fps:.0f} FPS)")
             if self._cal_window is not None:
                 self._cal_window.feed_sample(snap.features, snap.head_pose, snap.timestamp_sec)
             if self._acc_window is not None:
-                filt_xy = (snap.stabilized.x, snap.stabilized.y) if snap.stabilized.valid else None
-                valid = bool(snap.features is not None and snap.features.is_valid and filt_xy is not None)
-                self._acc_window.feed_sample(snap.raw_px, filt_xy, snap.latency_ms, valid, snap.timestamp_sec)
+                valid = bool(snap.features and snap.features.is_valid and snap.is_calibrated)
+                confidence = snap.features.confidence if snap.features else 0.0
+                self._acc_window.feed_sample(snap.raw_px, confidence, snap.latency_ms, valid, snap.timestamp_sec)
 
-        if self._cal_window is not None or self._acc_window is not None:
-            self.overlay.hide()
-            self.grid_overlay.hide_overlay()
-            self._clear_discovery_ring()
+        if in_session:
             return
 
         stab = snap.stabilized if is_new_frame else self.pipeline.tick_fade(now_ui)
@@ -1311,13 +1402,16 @@ class Eye68Controller(QObject):
         ring_r = float(self.settings.interaction.ring_radius_px)
 
         if grid_enabled and self.grid_overlay.cells:
+            # Fixation glides may be shorter than the dwell. Continue
+            # evaluating a parked gaze unless hand gating is active.
+            gated = self.settings.filter.open_hand_move_enabled and self.settings.interaction.enable_hand_gestures
             is_steering_grid = bool(
                 stab.valid
-                and (hand_steering or not stab.is_locked)
+                and fresh and (hand_steering or not gated)
                 and not stab.is_element_locked
             )
             prev_cell_idx = self._active_grid_cell.index if self._active_grid_cell is not None else None
-            if is_steering_grid:
+            if (is_steering_grid or self._active_grid_cell is None) and fresh and is_new_frame:
                 prof = self.pipeline.profile
                 matching_model = (
                     prof.model
@@ -1335,7 +1429,9 @@ class Eye68Controller(QObject):
                     stab.x,
                     stab.y,
                     ring_r,
-                    feature_vector=feat_vec,
+                    # While parked, use the locked position alone. Raw eye
+                    # features may already be exploring another part of the screen.
+                    feature_vector=feat_vec if not stab.is_locked or self._active_grid_cell is None else None,
                     model=matching_model,
                     anchors=self._grid_anchors if matching_model is not None else None,
                     anchor_sigma=self._grid_anchor_sigma,
@@ -1364,63 +1460,24 @@ class Eye68Controller(QObject):
                         self._active_grid_frac = cand_frac
                         self._pending_grid_cell = None
                 cell = self._active_grid_cell
-                frac = self._active_grid_frac
-                render_key: tuple[Any, ...] = (
-                    cell.index,
-                    int(round(frac * 100)),
-                    True,
-                    int(round(stab.x)),
-                    int(round(stab.y)),
-                    int(round(eff_r)),
-                )
+                self._cursor_phys = cell.center_phys
+                render_key = (cell.index, round(self._active_grid_frac * 100), is_steering_grid,
+                              round(stab.x), round(stab.y), round(eff_r))
                 if render_key != self._last_grid_render_key:
                     self._last_grid_render_key = render_key
                     self.grid_overlay.update_state(
-                        cell.index,
-                        frac,
-                        circle_phys=(stab.x, stab.y, eff_r),
-                        is_steering=True,
+                        cell.index, self._active_grid_frac,
+                        circle_phys=(stab.x, stab.y, eff_r) if is_steering_grid else None,
+                        is_steering=is_steering_grid,
                     )
-                if not stab.is_element_locked:
-                    self._cursor_phys = cell.center_phys
-            else:
+            elif not is_steering_grid:
                 self._pending_grid_cell = None
-                if self._active_grid_cell is None and stab.valid:
-                    prof = self.pipeline.profile
-                    matching_model = (
-                        prof.model
-                        if (
-                            prof is not None
-                            and snap.features is not None
-                            and prof.backend_name == snap.features.backend_name
-                        )
-                        else None
-                    )
-                    feat_vec = snap.features.feature_vector if snap.features is not None else None
-                    cell, frac, _eff_r = select_grid_cell_calibrated(
-                        self.grid_overlay.cells,
-                        self.screen_info,
-                        stab.x,
-                        stab.y,
-                        ring_r,
-                        feature_vector=feat_vec,
-                        model=matching_model,
-                        anchors=self._grid_anchors if matching_model is not None else None,
-                        anchor_sigma=self._grid_anchor_sigma,
-                        cv_mean_px=self._grid_cv_mean_px if matching_model is not None else 0.0,
-                        use_calibration_match=bool(self.settings.grid.use_calibration_matching),
-                    )
-                    self._active_grid_cell = cell
-                    self._active_grid_frac = frac
                 idx = self._active_grid_cell.index if self._active_grid_cell is not None else -1
-                render_key = (idx, int(round(self._active_grid_frac * 100)), False)
+                render_key = (idx, round(self._active_grid_frac * 100), False)
                 if render_key != self._last_grid_render_key:
                     self._last_grid_render_key = render_key
                     self.grid_overlay.update_state(
-                        idx,
-                        self._active_grid_frac,
-                        circle_phys=None,
-                        is_steering=False,
+                        idx, self._active_grid_frac, circle_phys=None, is_steering=False,
                     )
                 if self._active_grid_cell is not None and not stab.is_element_locked and not self._ring_active:
                     self._cursor_phys = self._active_grid_cell.center_phys
@@ -1430,7 +1487,7 @@ class Eye68Controller(QObject):
             if (
                 self._active_grid_cell is not None
                 and self.settings.interaction.enable_discovery_ring
-                and stab.valid
+                and stab.valid and fresh
             ):
                 cur_cell = self._active_grid_cell
                 cell_changed = cur_cell.index != prev_cell_idx
@@ -1463,15 +1520,13 @@ class Eye68Controller(QObject):
                     self._trigger_scan_for_current_mode(
                         cur_cell.center_phys[0],
                         cur_cell.center_phys[1],
-                        hold_anchor=not hand_steering,
+                        hold_anchor=False,
                     )
                 elif self._ring_scanning:
                     self.discovery_overlay.update()
         else:
             if not stab.is_element_locked and not self._ring_active:
-                # Apply a gentle 24 px dead-zone in non-grid mode so micro-jitter never shakes the cursor.
-                if math.hypot(stab.x - self._cursor_phys[0], stab.y - self._cursor_phys[1]) >= 24.0:
-                    self._cursor_phys = (stab.x, stab.y)
+                self._cursor_phys = (stab.x, stab.y)
 
         # Manage discovery ring lifecycle automatically from fixation-lock state (free mode)
         # or keep active grid cell's numbered elements visible (grid mode).
@@ -1482,7 +1537,7 @@ class Eye68Controller(QObject):
             if hand_steering:
                 if self._ring_active:
                     self._clear_discovery_ring()
-            elif stab.is_locked and stab.locked_duration_ms >= float(self.settings.interaction.ring_appear_delay_ms):
+            elif fresh and stab.is_locked and stab.locked_duration_ms >= float(self.settings.interaction.ring_appear_delay_ms):
                 if not self._ring_active:
                     self._trigger_scan_for_current_mode(stab.x, stab.y)
                 elif self._ring_scanning:
@@ -1506,12 +1561,17 @@ class Eye68Controller(QObject):
         elif grid_enabled and self._active_grid_cell is not None:
             glide_ms = float(self.settings.grid.cursor_glide_ms)
         else:
-            glide_ms = 140.0
+            # Fixation and blink glides already interpolate at display rate.
+            # Continuous motion needs only a short bridge between frames.
+            glide_ms = 78.0
+            if not hand_steering and not stab.is_locked and (
+                    self.settings.filter.fixation_lock_enabled or self.settings.filter.blink_to_move_enabled):
+                use_smooth_glide = False
         self.overlay.update_cursor_physical(
             phys_x=draw_x,
             phys_y=draw_y,
             fade_opacity=stab.opacity,
-            is_frozen=stab.is_frozen,
+            is_frozen=stab.is_frozen or (not fresh and stab.opacity > 0 and snap.raw_px is None),
             smooth_glide=use_smooth_glide,
             glide_ms=glide_ms,
             now_ts=now_ui,
@@ -1527,13 +1587,10 @@ class Eye68Controller(QObject):
             return
         self._is_shutting_down = True
         self._poll_timer.stop()
+        self._cancel_sessions()
         self._stop_two_hand_standby(stop_camera=False)
         self.hotkey.unregister()
         self.tray.hide()
-        if self._cal_window is not None:
-            self._cal_window.close()
-        if self._acc_window is not None:
-            self._acc_window.close()
         self.hand_tracker.stop()
         self.element_detector.stop()
         self.discovery_overlay.clear()
@@ -1547,6 +1604,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="EYE68 — Eye-Controlled Virtual Cursor")
     parser.add_argument("--minimized", action="store_true", help="Start minimized to the system tray.")
     parser.add_argument("--self-test", action="store_true", help="Run standalone runtime verification and exit.")
+    parser.add_argument("--no-camera", action="store_true", help="Skip webcam capture during self-test.")
     parser.add_argument("--self-test-out", type=str, default="", help="Optional JSON output path for --self-test.")
     args, qt_args = parser.parse_known_args(argv)
 
@@ -1564,7 +1622,7 @@ def main(argv: list[str] | None = None) -> int:
         app.setWindowIcon(QIcon(str(icon_file)))
 
     if args.self_test:
-        return _run_self_test(app, output_path=args.self_test_out)
+        return _run_self_test(app, output_path=args.self_test_out, no_camera=args.no_camera)
 
     guard = SingleInstanceGuard()
     if not guard.try_acquire():

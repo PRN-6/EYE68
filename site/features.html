@@ -79,16 +79,16 @@
   |(o )
    ||
   |__|</pre>
-          <div class="gesture-name">Middle Pinch<small>THUMB + MIDDLE<br />RATIO ≤ 0.37</small></div>
-          <div class="gesture-desc">Advances <strong>strictly one</strong> numbered element per deliberate pinch (+ 550 ms release guard). Continuous holds never auto-cycle; fist and tucked-thumb poses are ignored.</div>
+          <div class="gesture-name">3-Finger Pinch<small>THUMB + INDEX + MIDDLE<br />RATIO ≤ 0.37</small></div>
+          <div class="gesture-desc">Advances <strong>strictly one</strong> numbered element per deliberate pinch (+ 550 ms release guard). Latches until <strong>both</strong> fingers separate past <code>0.45</code> so lifting middle early never clicks.</div>
         </div>
         <div class="gesture-row">
           <pre class="hand-ascii">   __
   (o )
    ||
   |__|</pre>
-          <div class="gesture-name">Index Pinch<small>THUMB + INDEX<br />RATIO ≤ 0.37</small></div>
-          <div class="gesture-desc">Dispatches <strong>strictly one</strong> opt-in OS left click per deliberate pinch (+ 550 ms release guard and fist protection).</div>
+          <div class="gesture-name">Index Pinch<small>THUMB + INDEX ONLY<br />MIDDLE ≥ 0.51 · 4F</small></div>
+          <div class="gesture-desc">Dispatches <strong>strictly one</strong> opt-in OS left click per deliberate pinch. A 4-frame hold cancels buildup if the middle finger arrives for a 3-finger pinch (+ 550 ms release guard and fist protection).</div>
         </div>
         <div class="gesture-row">
           <pre class="hand-ascii">   ||
@@ -96,7 +96,7 @@
   |#####|
   \_____/</pre>
           <div class="gesture-name">One Finger<small>INDEX ONLY · HOLD 5F</small></div>
-          <div class="gesture-desc">Still active alongside index pinch: dispatches one opt-in OS left click on the active element, then latches until hand returns neutral for 3 frames.</div>
+          <div class="gesture-desc">Still active alongside index pinch: requires thumb, middle, ring, and pinky ALL closed. Dispatches one opt-in OS left click, then latches until hand returns neutral for 3 frames.</div>
         </div>
         <div class="gesture-row">
           <pre class="hand-ascii">  || ||
@@ -104,7 +104,7 @@
   |#####|
   \_____/</pre>
           <div class="gesture-name">Two Fingers<small>INDEX + MIDDLE · HOLD 5F</small></div>
-          <div class="gesture-desc">Dispatches one opt-in double-click. Passing briefly through one finger while raising two resets the single-click counter immediately.</div>
+          <div class="gesture-desc">Requires thumb, ring, and pinky ALL closed. Dispatches one opt-in double-click; passing briefly through one finger resets the single-click counter immediately.</div>
         </div>
       </div>
     </section>
@@ -120,7 +120,7 @@
           <div><strong>Hybrid gaze estimation (<code>tracking/gaze_estimator.py</code>)</strong> — Runs <em>MobileOne-S0 Gaze360 ONNX</em> (<code>mobileone_hybrid_v1</code>, 19 features on CPUExecutionProvider) alongside MediaPipe <code>FaceLandmarker</code> (478 landmarks, <code>eyeLook*</code> blendshapes, 4×4 pose matrix) and bounded Timm &amp; Barth sub-pixel pupil refinement. Falls back automatically to <code>iris_landmark_v1</code> (15 features).</div>
         </li>
         <li>
-          <div><strong>Zero-shake Jump-and-Park (<code>filters/one_euro.py</code>)</strong> — Computes the confidence-adaptive 2D One Euro Filter strictly once per frame for accurate <code>dt</code> and velocity, paired with a 7-frame rolling-median lock, ring/element anchor holding, blink freezing, outlier confirmation, and tracking-loss fade. Non-grid mode adds a <code>24 px</code> dead-zone and <code>140 ms</code> glide.</div>
+          <div><strong>Cursor movement</strong> — Free gaze follows small corrections with adaptive smoothing. The cursor carries its velocity into new targets and pauses during blinks. Choose Fixation to hold a point, Open hand to steer on demand, or Blink to move after reopening your eyes.</div>
         </li>
         <li>
           <div><strong>Invisible-by-default 4×4 Grid Snap (<code>overlay/grid_overlay.py</code>)</strong> — Defaults to <code>enabled=True</code>, <code>show_grid_overlay=False</code>, <code>show_circle=False</code>. Supports <code>3×3</code>, <code>4×4</code>, and <code>5×5</code> layouts, fuses calibration-target feature similarity with <code>cv_mean_px</code>-scaled circle overlap, enforces a <code>14%</code> switch margin + <code>220 ms</code> dwell, and glides over <code>420 ms</code> (smoothstep).</div>

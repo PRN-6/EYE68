@@ -24,9 +24,7 @@ from typing import Any
 
 import numpy as np
 from sklearn.kernel_ridge import KernelRidge
-from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import GroupKFold, LeaveOneGroupOut
-from sklearn.preprocessing import PolynomialFeatures
 
 from config.settings import ScreenInfo
 
@@ -82,7 +80,7 @@ class ModelMetrics:
             cv_mean_px=float(d.get("cv_mean_px", d["val_mean_px"])),
             cv_median_px=float(d.get("cv_median_px", d["val_median_px"])),
             cv_p95_px=float(d.get("cv_p95_px", d["val_p95_px"])),
-            cv_rmse_px=float(d.get("cv_rmse_px", d["val_rmse_px"])),
+            cv_rmse_px=float(d.get("cv_rmse_px", d.get("val_rmse_px", d["val_mean_px"]))),
             train_mean_px=float(d.get("train_mean_px", 0.0)),
         )
 
@@ -131,30 +129,8 @@ class FittedGazeModel:
         return np.clip(Z, -8.0, 8.0)
 
     def _build_design(self, X: np.ndarray) -> np.ndarray:
-        Z = self._standardize_raw(X)
-        parts: list[np.ndarray] = []
-
-        if self.core_indices:
-            Zc = Z[:, list(self.core_indices)]
-            if self.poly_degree >= 2:
-                poly = PolynomialFeatures(degree=self.poly_degree, include_bias=False)
-                parts.append(poly.fit_transform(Zc))
-            else:
-                parts.append(Zc)
-
-        if self.pose_indices:
-            Zp = Z[:, list(self.pose_indices)]
-            parts.append(Zp)
-            if self.include_pose_interactions and len(self.core_indices) >= 2 and Zp.shape[1] >= 2:
-                inter = np.column_stack(
-                    [
-                        Z[:, self.core_indices[0]] * Zp[:, 0],
-                        Z[:, self.core_indices[1]] * Zp[:, 1],
-                    ]
-                )
-                parts.append(inter)
-
-        D = np.hstack(parts) if len(parts) > 1 else parts[0]
+        D = _design_columns(self._standardize_raw(X), self.core_indices, self.pose_indices,
+                            self.poly_degree, self.include_pose_interactions)
         return (D - self.design_mean) / self.design_scale
 
     def predict_raw_norm_batch(self, X: np.ndarray) -> np.ndarray:
@@ -172,10 +148,7 @@ class FittedGazeModel:
 
     def predict_norm_batch(self, X: np.ndarray) -> np.ndarray:
         """Predict normalized screen coordinates (N, 2) with drift correction applied."""
-        base = self.predict_raw_norm_batch(X)
-        ux = (base[:, 0] - 0.5) * self.drift_scale_x + 0.5 + self.drift_offset_x
-        uy = (base[:, 1] - 0.5) * self.drift_scale_y + 0.5 + self.drift_offset_y
-        return np.column_stack([ux, uy])
+        return self.correct_drift(self.predict_raw_norm_batch(X))
 
     def predict_norm(self, feature_vector: np.ndarray) -> tuple[float, float]:
         pred = self.predict_norm_batch(feature_vector.reshape(1, -1))
@@ -185,54 +158,44 @@ class FittedGazeModel:
         u, v = self.predict_norm(feature_vector)
         return screen.norm_to_physical(u, v)
 
-    def apply_drift_correction(self, base_pred_norm: np.ndarray, true_norm: np.ndarray) -> tuple[float, float]:
-        """Update fast drift offset (and gentle linear scale when >= 4 spread targets are given).
+    def correct_drift(self, base: np.ndarray) -> np.ndarray:
+        scale = np.array([self.drift_scale_x, self.drift_scale_y])
+        offset = np.array([self.drift_offset_x, self.drift_offset_y])
+        return (base - 0.5) * scale + 0.5 + offset
 
-        Returns ``(before_mean_norm_err, after_mean_norm_err)``.
-        """
+    def apply_drift_correction(
+        self, base_pred_norm: np.ndarray, true_norm: np.ndarray, screen: ScreenInfo | None = None,
+    ) -> tuple[float, float]:
+        """Keep the best of current, bias and gain corrections. Return errors in pixels if a screen is supplied."""
         pred = np.asarray(base_pred_norm, dtype=np.float64)
         true = np.asarray(true_norm, dtype=np.float64)
-        if pred.shape != true.shape or pred.shape[0] == 0:
-            raise ValueError("Expected non-empty matching (N, 2) arrays for drift correction.")
+        if (pred.shape != true.shape or pred.ndim != 2 or pred.shape[1] != 2 or not len(pred)
+                or not np.isfinite(pred).all() or not np.isfinite(true).all()):
+            raise ValueError("Expected finite non-empty matching (N, 2) arrays for drift correction.")
 
-        before_err = float(np.mean(np.hypot(pred[:, 0] - true[:, 0], pred[:, 1] - true[:, 1])))
-        # Pure robust bias offset when only 1 target or narrow spread.
-        dx_med = float(np.median(true[:, 0] - pred[:, 0]))
-        dy_med = float(np.median(true[:, 1] - pred[:, 1]))
-        off_x = float(np.clip(dx_med, -0.35, 0.35))
-        off_y = float(np.clip(dy_med, -0.35, 0.35))
-        scale_x, scale_y = 1.0, 1.0
+        def error(points: np.ndarray) -> float:
+            diff = points - true
+            if screen is not None:
+                diff *= [screen.physical_width, screen.physical_height]
+            return float(np.linalg.norm(diff, axis=1).mean())
 
-        # When >= 4 distinct spread targets exist, fit regularized 1D gain + offset per axis.
-        if pred.shape[0] >= 4 and np.std(pred[:, 0]) > 0.10 and np.std(pred[:, 1]) > 0.10:
-            px_c = pred[:, 0] - 0.5
-            py_c = pred[:, 1] - 0.5
-            tx_c = true[:, 0] - 0.5
-            ty_c = true[:, 1] - 0.5
-            # Shrink slope strongly toward 1.0 to avoid blowing up from 4 noisy points.
-            lam = 0.08
-            sx = float((np.dot(px_c, tx_c - np.mean(tx_c)) + lam * 1.0) / (np.dot(px_c, px_c) + lam))
-            sy = float((np.dot(py_c, ty_c - np.mean(ty_c)) + lam * 1.0) / (np.dot(py_c, py_c) + lam))
-            sx = float(np.clip(sx, 0.72, 1.45))
-            sy = float(np.clip(sy, 0.72, 1.45))
-            ox = float(np.clip(np.median(tx_c - sx * px_c), -0.35, 0.35))
-            oy = float(np.clip(np.median(ty_c - sy * py_c), -0.35, 0.35))
-            cand_x = px_c * sx + 0.5 + ox
-            cand_y = py_c * sy + 0.5 + oy
-            err_affine = float(np.mean(np.hypot(cand_x - true[:, 0], cand_y - true[:, 1])))
-            err_bias = float(np.mean(np.hypot((pred[:, 0] + off_x) - true[:, 0], (pred[:, 1] + off_y) - true[:, 1])))
-            if err_affine + 0.008 < err_bias:
-                scale_x, scale_y, off_x, off_y = sx, sy, ox, oy
-
-        self.drift_offset_x = off_x
-        self.drift_offset_y = off_y
-        self.drift_scale_x = scale_x
-        self.drift_scale_y = scale_y
-
-        after_x = (pred[:, 0] - 0.5) * scale_x + 0.5 + off_x
-        after_y = (pred[:, 1] - 0.5) * scale_y + 0.5 + off_y
-        after_err = float(np.mean(np.hypot(after_x - true[:, 0], after_y - true[:, 1])))
-        return before_err, after_err
+        before = error(self.correct_drift(pred))
+        best = before
+        gains = [np.ones(2)]
+        if len(pred) >= 4 and np.all(pred.std(axis=0) > 0.10):
+            # Center both variables so a constant offset cannot bias the slope.
+            x, y = pred - pred.mean(axis=0), true - true.mean(axis=0)
+            slope = ((x * y).sum(axis=0) + 0.08) / ((x * x).sum(axis=0) + 0.08)
+            gains.append(np.clip(slope, 0.72, 1.45))
+        for gain in gains:
+            adjusted = (pred - 0.5) * gain + 0.5
+            offset = np.clip(np.median(true - adjusted, axis=0), -0.35, 0.35)
+            candidate = error(adjusted + offset)
+            if candidate < best:
+                best = candidate
+                self.drift_scale_x, self.drift_scale_y = map(float, gain)
+                self.drift_offset_x, self.drift_offset_y = map(float, offset)
+        return before, best
 
     def reset_drift(self) -> None:
         self.drift_offset_x = 0.0
@@ -361,28 +324,28 @@ def _make_design(
     raw_scale = np.where(stds >= 1e-4, stds, 1.0)
     Z = np.clip(((X - raw_mean) / raw_scale) * raw_active_mask, -8.0, 8.0)
 
+    D = _design_columns(Z, core_indices, pose_indices, poly_degree, include_pose_interactions)
+    return D, raw_mean, raw_scale, raw_active_mask
+
+
+def _design_columns(
+    Z: np.ndarray, core_indices: tuple[int, ...], pose_indices: tuple[int, ...],
+    poly_degree: int, include_pose_interactions: bool,
+) -> np.ndarray:
+    """Keep the saved degree-2 PolynomialFeatures order without fitting a transformer per frame."""
     parts: list[np.ndarray] = []
     if core_indices:
         Zc = Z[:, list(core_indices)]
-        if poly_degree >= 2:
-            poly = PolynomialFeatures(degree=poly_degree, include_bias=False)
-            parts.append(poly.fit_transform(Zc))
-        else:
-            parts.append(Zc)
+        parts.append(Zc)
+        if poly_degree == 2:
+            for i in range(len(core_indices)):
+                parts.append(Zc[:, i:i + 1] * Zc[:, i:])
     if pose_indices:
         Zp = Z[:, list(pose_indices)]
         parts.append(Zp)
         if include_pose_interactions and len(core_indices) >= 2 and Zp.shape[1] >= 2:
-            parts.append(
-                np.column_stack(
-                    [
-                        Z[:, core_indices[0]] * Zp[:, 0],
-                        Z[:, core_indices[1]] * Zp[:, 1],
-                    ]
-                )
-            )
-    D = np.hstack(parts) if len(parts) > 1 else parts[0]
-    return D, raw_mean, raw_scale, raw_active_mask
+            parts.append(Z[:, list(core_indices[:2])] * Zp[:, :2])
+    return np.hstack(parts) if len(parts) > 1 else parts[0]
 
 
 def _fit_single_model(
@@ -414,10 +377,8 @@ def _fit_single_model(
         # Center targets so intercept handles mean cleanly even far from training points.
         mean_x = float(np.mean(y_norm[:, 0]))
         mean_y = float(np.mean(y_norm[:, 1]))
-        kx = KernelRidge(alpha=a, kernel="rbf", gamma=g)
-        ky = KernelRidge(alpha=a, kernel="rbf", gamma=g)
-        kx.fit(Ds, y_norm[:, 0] - mean_x)
-        ky.fit(Ds, y_norm[:, 1] - mean_y)
+        kernel = KernelRidge(alpha=a, kernel="rbf", gamma=g)
+        kernel.fit(Ds, y_norm - [mean_x, mean_y])
         return FittedGazeModel(
             model_name=model_name,
             display_name=display_name,
@@ -430,9 +391,9 @@ def _fit_single_model(
             raw_active_mask=raw_active,
             design_mean=design_mean,
             design_scale=design_scale,
-            coef_x=np.asarray(kx.dual_coef_, dtype=np.float64),
+            coef_x=np.asarray(kernel.dual_coef_[:, 0], dtype=np.float64),
             intercept_x=mean_x,
-            coef_y=np.asarray(ky.dual_coef_, dtype=np.float64),
+            coef_y=np.asarray(kernel.dual_coef_[:, 1], dtype=np.float64),
             intercept_y=mean_y,
             alpha=a,
             include_pose_interactions=include_pose_interactions,
@@ -441,16 +402,14 @@ def _fit_single_model(
             x_fit=Ds.astype(np.float64),
         )
 
+    # Standardized columns have zero mean. Factor once for both axes.
+    intercept = y_norm.mean(axis=0)
+    centered = y_norm - intercept
     if use_ridge:
         a = float(alpha if alpha is not None else 1.0)
-        rx = Ridge(alpha=a, fit_intercept=True)
-        ry = Ridge(alpha=a, fit_intercept=True)
+        coef = np.linalg.solve(Ds.T @ Ds + a * np.eye(Ds.shape[1]), Ds.T @ centered)
     else:
-        rx = LinearRegression(fit_intercept=True)
-        ry = LinearRegression(fit_intercept=True)
-
-    rx.fit(Ds, y_norm[:, 0])
-    ry.fit(Ds, y_norm[:, 1])
+        coef = np.linalg.lstsq(Ds, centered, rcond=None)[0]
 
     return FittedGazeModel(
         model_name=model_name,
@@ -464,10 +423,10 @@ def _fit_single_model(
         raw_active_mask=raw_active,
         design_mean=design_mean,
         design_scale=design_scale,
-        coef_x=np.asarray(rx.coef_, dtype=np.float64),
-        intercept_x=float(rx.intercept_),
-        coef_y=np.asarray(ry.coef_, dtype=np.float64),
-        intercept_y=float(ry.intercept_),
+        coef_x=np.asarray(coef[:, 0], dtype=np.float64),
+        intercept_x=float(intercept[0]),
+        coef_y=np.asarray(coef[:, 1], dtype=np.float64),
+        intercept_y=float(intercept[1]),
         alpha=alpha if use_ridge else None,
         include_pose_interactions=include_pose_interactions,
         kernel_type="linear",
@@ -576,6 +535,10 @@ def compare_and_train_models(
 
     if X_arr.ndim != 2 or y_arr.shape != (X_arr.shape[0], 2):
         raise ValueError("Expected X shape (N, F) and y_norm shape (N, 2).")
+    if X_arr.shape[1] != len(feature_names) or t_ids.shape != (len(X_arr),):
+        raise ValueError("Calibration samples do not match this gaze engine or target list.")
+    if not np.isfinite(X_arr).all() or not np.isfinite(y_arr).all():
+        raise ValueError("Calibration contains invalid coordinates.")
     if X_arr.shape[0] < 6:
         raise ValueError(f"Need at least 6 calibration samples, got {X_arr.shape[0]}.")
 
@@ -629,6 +592,24 @@ def compare_and_train_models(
                 },
             ]
         )
+    # Hybrid profiles used to have nonlinear terms for the neural estimate
+    # only. Let calibration choose a curved iris mapping with linear neural,
+    # eyelid and head corrections when it generalizes to unseen targets.
+    if {"nn_gx", "nn_gy", "u_iris", "v_corner"}.issubset(feature_names):
+        iris = tuple(feature_names.index(n) for n in ("u_iris", "v_corner"))
+        extra = tuple(feature_names.index(n) for n in
+                      ("yaw_rad", "pitch_rad", "v_lid", "bs_look_x", "bs_look_y", "nn_gx", "nn_gy")
+                      if n in feature_names)
+        specs.append({
+            "name": "iris_hybrid_ridge",
+            "display_name": "Iris curve + neural",
+            "core_indices": iris,
+            "pose_indices": extra,
+            "poly_degree": 2,
+            "use_ridge": True,
+            "interactions": False,
+            "kernel_type": "linear",
+        })
     specs.append(
         {
             "name": "rbf_kernel_ridge",

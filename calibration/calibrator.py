@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 import math
 import random
 import re
@@ -39,6 +42,7 @@ class CalibrationState(str, Enum):
     IDLE = "idle"
     SETTLING = "settling"
     COLLECTING = "collecting"
+    FITTING = "fitting"
     COMPLETE = "complete"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -187,12 +191,17 @@ def generate_calibration_grid(
 def mad_filter_samples(
     samples: list[np.ndarray],
     sigma_threshold: float = 2.5,
+    feature_names: tuple[str, ...] = (),
 ) -> tuple[list[np.ndarray], int]:
     """Prune intra-target gaze outliers using Median Absolute Deviation on core gaze cols."""
     if len(samples) < 5:
         return samples, 0
     arr = np.vstack(samples)
-    uv = arr[:, :2]
+    # The first two hybrid columns are neural. Check landmark slippage
+    # separately, even if the neural prediction stayed nearly constant.
+    cols = [i for i, name in enumerate(feature_names)
+            if name in ("u_iris", "v_corner", "nn_gx", "nn_gy")]
+    uv = arr[:, cols] if cols else arr[:, :2]
     med = np.median(uv, axis=0)
     abs_dev = np.abs(uv - med)
     mad = np.median(abs_dev, axis=0)
@@ -200,7 +209,9 @@ def mad_filter_samples(
     z = np.max(abs_dev / scale, axis=1)
     mask = z <= float(sigma_threshold)
     if int(np.sum(mask)) < max(4, int(len(samples) * 0.55)):
-        return samples, 0
+        # When dispersion is tiny, a strict MAD cutoff can over-prune.
+        # Relax to the closest majority, without restoring isolated spikes.
+        mask = z <= np.quantile(z, 0.65, method="higher")
     kept = [samples[i] for i in range(len(samples)) if mask[i]]
     dropped = len(samples) - len(kept)
     return kept, dropped
@@ -252,16 +263,15 @@ class CalibrationSession:
 
         self.targets: list[tuple[float, float]] = [self.all_targets[i] for i in self._schedule_ids]
         self._existing_by_id: dict[int, TargetSampleBuffer] = {
-            b.target_id: b for b in (initial_buffers or []) if b.target_id not in self._schedule_ids
+            b.target_id: b for b in (initial_buffers or [])
         }
+        self.defer_fit = False
         self.completed_buffers: list[TargetSampleBuffer] = []
 
         self.state: CalibrationState = CalibrationState.IDLE
         self.current_index: int = 0
         self._phase_start_ts: float = 0.0
         self._current_samples: list[np.ndarray] = []
-        self._current_poses: list[tuple[float, float, float]] = []
-        self._all_poses: list[tuple[float, float, float]] = []
         self.anchor_pose: tuple[float, float, float] | None = None  # (yaw, pitch, roll)
         self.live_head_delta: tuple[float, float] = (0.0, 0.0)  # (dyaw_deg, dpitch_deg)
         self.head_warning: str = ""
@@ -301,8 +311,6 @@ class CalibrationSession:
         self.current_index = 0
         self.completed_buffers = []
         self._current_samples.clear()
-        self._current_poses.clear()
-        self._all_poses.clear()
         self.anchor_pose = None
         self.live_head_delta = (0.0, 0.0)
         self.head_warning = ""
@@ -330,7 +338,7 @@ class CalibrationSession:
         warn_lim = float(self.settings.head_drift_warn_deg)
         if abs(dy) > warn_lim or abs(dp) > warn_lim:
             self.head_warning = (
-                f"Head moved (Δyaw {dy:+.0f}°, Δpitch {dp:+.0f}°) — hold head still, move ONLY eyes!"
+                "Return to your starting head position"
             )
         else:
             self.head_warning = ""
@@ -358,7 +366,6 @@ class CalibrationSession:
                 self.state = CalibrationState.COLLECTING
                 self._phase_start_ts = now
                 self._current_samples.clear()
-                self._current_poses.clear()
                 self.last_feedback = "Hold gaze steady"
             return self.state
 
@@ -374,18 +381,19 @@ class CalibrationSession:
         elif features.confidence < self.min_confidence:
             self.rejected["low_confidence"] += 1
             self.last_feedback = "Low eye confidence — adjust lighting/posture"
-        elif not features.is_valid:
+        elif (not features.is_valid or features.backend_name != self.backend_name
+              or features.feature_vector.shape != (len(self.feature_names),)
+              or not np.isfinite(features.feature_vector).all()):
             self.rejected["invalid"] += 1
             self.last_feedback = "Face/eyes not clearly visible"
         elif (
-            head_pose.angular_speed_deg_s > self.settings.max_head_speed_deg_per_s
+            self.head_warning or head_pose.angular_speed_deg_s > self.settings.max_head_speed_deg_per_s
             or head_pose.shift_speed_per_s > self.settings.max_head_shift_per_s
         ):
             self.rejected["head_motion"] += 1
             self.last_feedback = "Hold head steady"
         else:
             self._current_samples.append(np.asarray(features.feature_vector, dtype=np.float64).copy())
-            self._current_poses.append((head_pose.yaw_deg, head_pose.pitch_deg, head_pose.roll_deg))
             self.last_feedback = f"Capturing {len(self._current_samples)}/{self.settings.target_samples_per_target}"
 
         enough_count = len(self._current_samples) >= self.settings.target_samples_per_target
@@ -398,20 +406,20 @@ class CalibrationSession:
 
     def _finalize_current_target(self, now: float) -> None:
         kept, dropped = mad_filter_samples(
-            self._current_samples, sigma_threshold=self.settings.mad_outlier_sigma
+            self._current_samples, sigma_threshold=self.settings.mad_outlier_sigma, feature_names=self.feature_names
         )
         self.rejected["mad_outlier"] += dropped
 
-        if len(kept) < max(4, self.settings.min_samples_per_target // 2) and not self._retried_current:
+        required = max(4, self.settings.min_samples_per_target // 2)
+        if len(kept) < required and not self._retried_current:
             self._retried_current = True
             self._current_samples.clear()
-            self._current_poses.clear()
             self.state = CalibrationState.SETTLING
             self._phase_start_ts = now
             self.last_feedback = "Retrying target — keep head still"
             return
 
-        if kept:
+        if len(kept) >= required:
             tid = self._schedule_ids[self.current_index]
             self.completed_buffers.append(
                 TargetSampleBuffer(
@@ -420,15 +428,17 @@ class CalibrationSession:
                     samples=kept,
                 )
             )
-            self._all_poses.extend(self._current_poses)
 
         self._retried_current = False
         self._current_samples.clear()
-        self._current_poses.clear()
         self.current_index += 1
 
         if self.current_index >= len(self.targets):
-            self._train_profile()
+            if self.defer_fit:
+                self.state = CalibrationState.FITTING
+                self.last_feedback = "Comparing gaze models…"
+            else:
+                self._train_profile()
         else:
             self.state = CalibrationState.SETTLING
             self._phase_start_ts = now
@@ -452,7 +462,9 @@ class CalibrationSession:
                 ys.append(buf.norm_xy)
                 t_ids.append(buf.target_id)
 
-        if len(merged) < max(4, len(self.all_targets) // 2) or len(rows) < 12:
+        coverage = np.ptp(ys, axis=0) if ys else np.zeros(2)
+        if (len(merged) < max(4, math.ceil(0.7 * len(self.all_targets)))
+                or len(rows) < 12 or min(coverage) < 0.45):
             self.state = CalibrationState.FAILED
             self.error_message = (
                 f"Too few valid samples ({len(rows)} across {len(merged)}/{len(self.all_targets)} targets). "
@@ -462,6 +474,8 @@ class CalibrationSession:
 
         try:
             X = np.vstack(rows)
+            if not np.any(X.std(axis=0) >= 1e-4):
+                raise ValueError("No gaze variation detected. Follow the moving target and retry.")
             y_norm = np.asarray(ys, dtype=np.float64)
             target_ids = np.asarray(t_ids, dtype=np.int64)
             comp = compare_and_train_models(
@@ -569,7 +583,7 @@ class DriftCalibrationSession:
         sample_duration_ms: float = 700.0,
         min_confidence: float = 0.25,
     ) -> None:
-        self.profile = profile
+        self.profile = copy.deepcopy(profile)
         self.screen = screen
         self.settings = CalibrationSettings(
             grid_points=num_points,
@@ -643,7 +657,12 @@ class DriftCalibrationSession:
                 self.last_feedback = "Hold gaze steady"
             return self.state
 
-        if features is not None and features.is_valid and not features.is_blinking and features.confidence >= self.min_confidence:
+        if (features is not None and features.is_valid and not features.is_blinking
+                and features.backend_name == self.profile.backend_name
+                and features.confidence >= self.min_confidence
+                and head_pose is not None
+                and head_pose.angular_speed_deg_s <= self.settings.max_head_speed_deg_per_s
+                and head_pose.shift_speed_per_s <= self.settings.max_head_shift_per_s):
             self._current_samples.append(np.asarray(features.feature_vector, dtype=np.float64).copy())
             self.last_feedback = f"Quick fix {len(self._current_samples)}/{self.settings.target_samples_per_target}"
 
@@ -651,8 +670,10 @@ class DriftCalibrationSession:
         time_up = elapsed_ms >= self.settings.sample_duration_ms and len(self._current_samples) >= self.settings.min_samples_per_target
         hard_timeout = elapsed_ms >= 2000.0
         if enough or time_up or hard_timeout:
-            kept, _ = mad_filter_samples(self._current_samples, sigma_threshold=2.2)
-            if kept:
+            kept, _ = mad_filter_samples(
+                self._current_samples, sigma_threshold=2.2, feature_names=self.profile.model.feature_names
+            )
+            if len(kept) >= 4:
                 mat = np.vstack(kept)
                 # Use base (pre-drift) prediction at each target's median feature vector.
                 base_pred = np.median(self.profile.model.predict_raw_norm_batch(mat), axis=0)
@@ -661,16 +682,15 @@ class DriftCalibrationSession:
             self._current_samples.clear()
             self.current_index += 1
             if self.current_index >= len(self.targets):
-                if not self._preds:
+                if len(self._preds) != len(self.targets):
                     self.state = CalibrationState.FAILED
                     self.error_message = "Too few valid samples during quick drift fix."
                 else:
                     pred_arr = np.vstack(self._preds)
                     true_arr = np.asarray(self._trues, dtype=np.float64)
-                    b_norm, a_norm = self.profile.model.apply_drift_correction(pred_arr, true_arr)
-                    diag = math.hypot(self.screen.physical_width, self.screen.physical_height) * 0.7071
-                    self.before_error_px = b_norm * diag
-                    self.after_error_px = a_norm * diag
+                    self.before_error_px, self.after_error_px = self.profile.model.apply_drift_correction(
+                        pred_arr, true_arr, self.screen
+                    )
                     self.state = CalibrationState.COMPLETE
                     self.last_feedback = f"Drift fixed ({self.before_error_px:.0f} → {self.after_error_px:.0f} px)"
             else:
@@ -695,6 +715,9 @@ class CalibrationWindow(QWidget):
     ) -> None:
         super().__init__(None)
         self.session = session
+        self._fit: Future | None = None
+        if isinstance(session, CalibrationSession):
+            session.defer_fit = True
         self.title_label = title_label
         self.accent = QColor(accent_hex)
         self._last_ts = 0.0
@@ -740,11 +763,28 @@ class CalibrationWindow(QWidget):
             return
         self._last_ts = now_ts
         new_state = self.session.process_sample(features, head_pose, now_ts)
-        if new_state == CalibrationState.COMPLETE:
+        if new_state == CalibrationState.FITTING:
+            # Fit an isolated copy. Esc or restart may discard the result at any time.
+            work = copy.deepcopy(self.session)
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="Calibration")
+            self._fit = pool.submit(self._fit_profile, work)
+            pool.shutdown(wait=False)
+        elif new_state == CalibrationState.COMPLETE:
             payload = self.session.profile if isinstance(self.session, CalibrationSession) else self.session
             self._finish(self.calibration_completed.emit, payload)
         elif new_state == CalibrationState.FAILED:
             self._finish(self.calibration_failed.emit, self.session.error_message)
+
+    @staticmethod
+    def _fit_profile(session: CalibrationSession) -> CalibrationSession:
+        session._train_profile()
+        return session
+
+    def closeEvent(self, event: Any) -> None:
+        self._timer.stop()
+        self.session.cancel()
+        self.calibration_cancelled.emit()
+        event.accept()
 
     def _finish(self, emitter: Any, payload: Any) -> None:
         self._timer.stop()
@@ -759,8 +799,8 @@ class CalibrationWindow(QWidget):
             self.calibration_cancelled.emit()
             return
         if event.key() == Qt.Key.Key_R:
-            import time
-
+            self._fit = None
+            self._anim_index = None
             self.session.start(time.perf_counter())
             self._display_pos = self._target_local_point()
             self.update()
@@ -774,16 +814,31 @@ class CalibrationWindow(QWidget):
         return QPointF(t[0] * self.width(), t[1] * self.height())
 
     def _on_tick(self) -> None:
-        self._anim_phase += 0.09
+        if self._fit is not None and self._fit.done():
+            fit, self._fit = self._fit, None
+            try:
+                result = fit.result()
+            except Exception as exc:
+                self._finish(self.calibration_failed.emit, str(exc))
+                return
+            if result.state == CalibrationState.COMPLETE:
+                self.session.completed_buffers = result.completed_buffers
+                self.session.profile = result.profile
+                self.session.state = result.state
+                self._finish(self.calibration_completed.emit, result.profile)
+            else:
+                self._finish(self.calibration_failed.emit, result.error_message)
+            return
+        self._last_ts = time.perf_counter()
+        self._anim_phase = self._last_ts * 5.6
         goal = self._target_local_point()
-        if self._display_pos is None:
-            self._display_pos = goal
-        else:
-            alpha = 0.24
-            self._display_pos = QPointF(
-                self._display_pos.x() + (goal.x() - self._display_pos.x()) * alpha,
-                self._display_pos.y() + (goal.y() - self._display_pos.y()) * alpha,
-            )
+        index = self.session.current_index
+        if index != getattr(self, "_anim_index", None):
+            self._anim_index = index
+            self._anim_from = self._display_pos or goal
+        # Always land exactly on the labeled point before sampling begins.
+        t = min(1.0, self.session.settle_progress_at(self._last_ts) * 2.5)
+        self._display_pos = self._anim_from + (goal - self._anim_from) * (t * t * (3 - 2 * t))
         self.update()
 
     def paintEvent(self, _event: Any) -> None:
@@ -791,49 +846,20 @@ class CalibrationWindow(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.fillRect(self.rect(), QColor(14, 16, 20))
 
-        painter.setPen(QColor(180, 188, 198))
-        painter.setFont(QFont("Segoe UI", 13, QFont.Weight.DemiBold))
-        idx_disp = min(self.session.current_index + 1, len(self.session.targets))
-        header = (
-            f"{self.title_label}  •  Point {idx_disp}/{len(self.session.targets)}  •  "
-            f"{self.session.last_feedback}"
-        )
-        painter.drawText(QRectF(0, 26, self.width(), 34), Qt.AlignmentFlag.AlignCenter, header)
-
-        # Live head-stability warning banner so user never silently creates a head-driven model.
-        if self.session.head_warning:
-            warn_rect = QRectF(self.width() * 0.5 - 320, 68, 640, 34)
-            painter.setBrush(QColor(120, 38, 28, 220))
-            painter.setPen(QPen(QColor(255, 110, 80), 1.5))
-            painter.drawRoundedRect(warn_rect, 8.0, 8.0)
-            painter.setPen(QColor(255, 220, 210))
-            painter.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
-            painter.drawText(warn_rect, Qt.AlignmentFlag.AlignCenter, self.session.head_warning)
-
-        # Subtle top-right head-pose anchor bubble (tiny dot stays inside ring when head is still).
-        bx, by = self.width() - 62.0, 58.0
-        br = 26.0
-        dy, dp = self.session.live_head_delta
-        head_bad = bool(self.session.head_warning)
-        painter.setBrush(QColor(22, 26, 33, 220))
-        painter.setPen(QPen(QColor(255, 110, 80) if head_bad else QColor(110, 125, 140), 1.3))
-        painter.drawEllipse(QPointF(bx, by), br, br)
-        dx_dot = max(-br + 5, min(br - 5, dy * 1.8))
-        dy_dot = max(-br + 5, min(br - 5, -dp * 1.8))
-        painter.setBrush(QColor(255, 110, 80) if head_bad else self.accent)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(QPointF(bx + dx_dot, by + dy_dot), 4.2, 4.2)
-        painter.setPen(QColor(130, 140, 152))
-        painter.setFont(QFont("Segoe UI", 8))
-        painter.drawText(QRectF(bx - 38, by + br + 3, 76, 16), Qt.AlignmentFlag.AlignCenter, "HEAD")
-
-        painter.setPen(QColor(110, 118, 128))
+        # Place guidance on the side opposite the target, including edge points.
+        goal = self._target_local_point()
+        top = self.height() - 84 if goal.y() < self.height() / 2 else 18
+        idx = min(self.session.current_index + 1, len(self.session.targets))
+        painter.setPen(QColor("#B8C3D0"))
         painter.setFont(QFont("Segoe UI", 10))
-        painter.drawText(
-            QRectF(0, self.height() - 46, self.width(), 28),
-            Qt.AlignmentFlag.AlignCenter,
-            "Keep head still & move ONLY your eyes  •  ESC to cancel  •  R to restart",
-        )
+        painter.drawText(QRectF(0, top, self.width(), 22), Qt.AlignmentFlag.AlignCenter,
+                         f"{self.title_label}   ·   {idx} / {len(self.session.targets)}   ·   Esc to cancel   ·   R to restart")
+        painter.setPen(QColor("#FFC084") if self.session.head_warning else QColor("#F1F5F7"))
+        painter.setFont(QFont("Segoe UI", 13, QFont.Weight.DemiBold))
+        painter.drawText(QRectF(0, top + 23, self.width(), 32), Qt.AlignmentFlag.AlignCenter,
+                         self.session.head_warning or self.session.last_feedback)
+        if self.session.state == CalibrationState.FITTING:
+            return
 
         # Faint markers for upcoming/completed targets.
         for i, (u, v) in enumerate(self.session.targets):

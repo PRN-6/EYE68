@@ -101,6 +101,9 @@ class HandTrackerWorker:
         if self._thread is not None:
             self._thread.join(timeout=timeout)
             self._thread = None
+        with self._lock:
+            self._pending_events.clear()
+            self._latest_snapshot = None
 
     def get_latest_snapshot(self) -> HandSnapshot | None:
         with self._lock:

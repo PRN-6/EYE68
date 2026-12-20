@@ -231,7 +231,7 @@ class InteractionSettings:
     enable_hand_gestures: bool = True
     two_hand_start_enabled: bool = True
     two_hand_start_hold_frames: int = 4
-    enable_click_actions: bool = True
+    enable_click_actions: bool = False
     open_hand_hold_frames: int = 2
     open_hand_release_frames: int = 2
     pinch_close_ratio: float = 0.37
@@ -300,7 +300,6 @@ class GridSettings:
     enabled: bool = True  # Toggleable in dashboard Controls, Settings, and system tray.
     rows: int = 4
     cols: int = 4
-    show_grid_overlay: bool = False
     show_grid_overlay: bool = False
     show_grid_lines: bool = True
     show_cell_labels: bool = True
@@ -378,7 +377,9 @@ class AppSettings:
             return cls()
         try:
             raw = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
+            return cls()
+        if not isinstance(raw, dict):
             return cls()
         return cls(
             camera=_from_dict(CameraSettings, raw.get("camera", {})),

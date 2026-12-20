@@ -19,7 +19,7 @@ For roll-invariant iris coordinates in pixel space:
 - `e_y = (-e_x.y, e_x.x)` oriented downward (`e_y.y >= 0`)
 - `eye_origin = (p_left + p_right) / 2`
 - `iris_center = 0.58 * center_lm + 0.42 * mean(rim_lms)`
-- When `use_subpixel_pupil_refinement=True` and the eye is open, `_refine_iris_center_subpixel()` runs a bounded **Timm & Barth** gradient-dot-product refinement on the full-resolution eye ROI.
+- When `use_subpixel_pupil_refinement=True` and the eye is open, `_refine_iris_center_subpixel()` runs a bounded **Timm & Barth** gradient-dot-product refinement on the full-resolution eye ROI. A correction requires opposing gradient support and an interior score peak.
 
 Screen-facing offsets (`+u` right, `+v` down):
 
@@ -43,7 +43,7 @@ Both MediaPipe matrix decomposition and the 6-point `cv2.solvePnP` fallback (`[1
 - **Blink hysteresis:** EAR close/open `0.19 / 0.23` and blendshape close/open `0.55 / 0.35`.
 - **Recovery cooldown:** `blink_recovery_ms = 90 ms` rejects post-blink eyelid-lift transients.
 - **Occlusion checks:** eye width bounds, `iris_diameter / eye_width ∈ [0.16, 0.62]`, iris offset range, rim circularity `≥ 0.42`, center-vs-rim agreement `≤ 0.35`.
-- **Confidence-weighted fusion:** weights each eye by `confidence * (w_eye / max(w_L, w_R))^2`, favoring the front-facing eye during head turns, and tapers smoothly to `0` at extreme yaw/pitch.
+- **Confidence-weighted fusion:** weights each eye by `confidence * (w_eye / max(w_L, w_R))^2`, assigning zero weight to an occluded eye. Large binocular disagreement and extreme head poses reduce tracking confidence.
 
 ## 5. Gaze Backends & Feature Vectors (`tracking/gaze_estimator.py`)
 
@@ -60,9 +60,9 @@ Both MediaPipe matrix decomposition and the 6-point `cv2.solvePnP` fallback (`[1
 
 - Default grid: **`16` (`4×4`)** (supports `4` drift fix, `9`, `16`, `25`), serpentine order (optional randomization), `margin_ratio = 0.06`.
 - Per target: `settle_duration_ms = 480 ms` → `sample_duration_ms = 950 ms`, up to `28` samples.
-- Head-drift guide warns when head drifts `> head_drift_warn_deg` (`7.0°`).
+- The guide warns and skips samples when head drift is `> head_drift_warn_deg` (`7.0°`).
 - Rejection order: missing face/pose → blink → occluded → low confidence → invalid → head angular (`> 20 deg/s`) or translational (`> 0.20 /s`) speed.
-- **MAD pruning:** drops intra-target `(u_iris, v_corner)` outliers exceeding `mad_outlier_sigma = 2.5` (keeping ≥ 55%), with one automatic target retry.
+- **MAD pruning:** checks both `(u_iris, v_corner)` and, when available, `(nn_gx, nn_gy)` for outliers exceeding `mad_outlier_sigma = 2.5` (keeping ≥ 55%), with one automatic target retry.
 - **Error heatmap:** `CalibrationResultDialog` displays per-target pixel error spatially so weak corners stand out immediately.
 - **Quick Drift Fix (`DriftCalibrationSession`):** 4-point re-anchoring session applying `FittedGazeModel.apply_drift_correction()` over pre-drift predictions and reporting before/after pixel error.
 
@@ -72,10 +72,11 @@ Evaluates both **per-target stratified held-out validation** (`25%`) and **targe
 
 | Model Key | Display Name | Estimator |
 | --- | --- | --- |
-| `polynomial_deg2` | Polynomial (deg 2, core) | OLS `LinearRegression` |
+| `polynomial_deg2` | Polynomial (deg 2, core) | OLS via `numpy.linalg.lstsq` |
 | `ridge_gaze_only` | Ridge (eyes/NN, no pose) | `Ridge` (CV-tuned `alpha`) |
 | `ridge_linear` | Ridge (linear + pose) | `Ridge` (CV-tuned `alpha`) |
 | `poly_ridge_pose` | Ridge (poly deg 2 + pose) | `Ridge` (CV-tuned `alpha`) |
+| `iris_hybrid_ridge` | Iris curve + neural | Quadratic iris features with linear neural, eyelid, blendshape and pose terms, hybrid backend only |
 | `rbf_kernel_ridge` | RBF KernelRidge (nonlinear) | `KernelRidge(kernel="rbf")` (CV-tuned `alpha`, `gamma`, centered targets) |
 
 Near-constant features (`std < 1e-4`) are masked inactive. The winner refits on 100% of clean samples and serializes strictly to **plain JSON** (no `pickle`), including RBF `dual_coef_` and `x_fit`.
@@ -91,7 +92,7 @@ Key `FilterSettings` defaults (physical pixels):
 - `min_cutoff = 0.55 Hz`, `beta = 0.004`, `d_cutoff = 1.0 Hz`
 - Outlier rejection: `7500 px/s`, confirmed over `2` frames within `220 px`
 - Confidence-adaptive smoothing strength: `0.65`
-- Blink freeze: enabled; lost fade: `150 ms` delay, `350 ms` fade; re-anchors if lost `> 300 ms`
+- Blink freeze: enabled; lost fade: `150 ms` delay, `350 ms` fade; continuous mode re-anchors after a loss longer than 550 ms
 - **Jump-and-Park Fixation-Lock:**
   - `fixation_median_window = 7` frames (rolling median rejects single-frame spikes)
   - `fixation_lock_radius_px = 120.0` (× `element_break_multiplier = 1.85` when element-locked)
@@ -99,3 +100,5 @@ Key `FilterSettings` defaults (physical pixels):
   - Deterministic **cubic ease-out glide**: `fixation_glide_ms = 160.0` advanced at 60 FPS UI rate
   - Ring & element locking: `hold_ring_anchor()`, `release_ring_hold()`, `snap_to_element()`, `release_element_lock()`
   - Gating options: `open_hand_move_enabled = True` (default), `blink_to_move_enabled = False` (optional)
+
+Free gaze and active open-hand steering use the last three observations to reduce the velocity coefficient near a fixation. A confirmed jump clears that history. The overlay uses a 78 ms cubic Hermite segment for continuous motion, preserving velocity on retarget and limiting the tangent to avoid overshoot. Grid and element jumps start with a smoothstep curve from rest. Blink and fixation jumps already interpolate in the stabilizer.

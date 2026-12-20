@@ -211,6 +211,7 @@ class GazeStabilizer:
             screen.physical_height * 0.5,
         )
         self._anchor: tuple[float, float] = self._last_output
+        self._last_accepted = self._last_output
         self._last_valid_ts: float | None = None
         self._last_sample_ts: float | None = None
         self._pending_outlier: tuple[float, float] | None = None
@@ -288,7 +289,10 @@ class GazeStabilizer:
             return
         self._move_gesture_active = new_active
         if new_active:
-            # Entering 2-finger move: unlock & clear old element/ring hold immediately.
+            self._last_accepted = self._last_output
+            self._pending_outlier = None
+            self._pending_outlier_count = 0
+            # Entering open-hand move: unlock & clear old element/ring hold immediately.
             self._is_locked = False
             self._is_element_locked = False
             self._ring_hold_radius_px = 0.0
@@ -298,7 +302,7 @@ class GazeStabilizer:
             self._move_recent_buf.clear()
             self._filter.reset(self._last_output[0], self._last_output[1], tf)
         else:
-            # Exiting 2-finger move: lock cleanly at median of final steering frames (0 px shake!).
+            # Exiting open-hand move: lock cleanly at median of final steering frames (0 px shake!).
             if self._move_recent_buf:
                 xs = [p[0] for p in self._move_recent_buf]
                 ys = [p[1] for p in self._move_recent_buf]
@@ -329,6 +333,7 @@ class GazeStabilizer:
         tf = float(timestamp)
         self._anchor = clamped
         self._last_output = clamped
+        self._last_accepted = clamped
         self._is_locked = True
         self._gliding = False
         self._break_start_ts = None
@@ -363,6 +368,7 @@ class GazeStabilizer:
         clamped = self.screen.clamp_physical(float(phys_x), float(phys_y))
         tf = float(timestamp)
         self._last_output = clamped
+        self._last_accepted = clamped
         self._anchor = clamped
         self._filter.reset(clamped[0], clamped[1], tf)
         self._median_buf.clear()
@@ -457,7 +463,11 @@ class GazeStabilizer:
         op = self._compute_lost_opacity(tf)
         self._current_opacity = op
         speed = 0.0
-        if self._gliding and op > 0.0 and not self._was_blinking:
+        if op <= 0.0:
+            self._was_lost = True
+            self._gliding = False
+            self._is_element_locked = False
+        if self._gliding and op > 0.0 and not self._was_blinking and not self._was_lost:
             gx, gy, speed = self._advance_glide(tf)
             self._last_output = self.screen.clamp_physical(gx, gy)
 
@@ -491,6 +501,8 @@ class GazeStabilizer:
 
         # Blink handling: freeze cursor cleanly without fading; arm Blink-to-Move jump on reopen.
         if is_blinking and self.settings.freeze_on_blink and self._last_valid_ts is not None:
+            if not self._was_blinking:
+                self._blink_start = tf
             self._was_blinking = True
             if getattr(self.settings, "blink_to_move_enabled", False):
                 self._awaiting_post_blink = True
@@ -522,6 +534,7 @@ class GazeStabilizer:
             self._pending_outlier_count = 0
             self._break_start_ts = None
             self._was_lost = True
+            self._was_blinking = False
             op = self._compute_lost_opacity(tf)
             self._current_opacity = op
             if op <= 0.0:
@@ -572,6 +585,7 @@ class GazeStabilizer:
             self._median_buf.clear()
             self._median_buf.append(anchor_pt)
             self._last_output = anchor_pt
+            self._last_accepted = clamped_in
             self._anchor = anchor_pt
             self._last_valid_ts = tf
             self._last_sample_ts = tf
@@ -605,17 +619,24 @@ class GazeStabilizer:
             )
 
         if self._was_blinking:
+            if self._gliding:
+                self._glide_start_ts += tf - self._blink_start
             self._filter.reset(self._last_output[0], self._last_output[1], tf)
             self._was_blinking = False
 
         # Outlier rejection with multi-frame confirmation (prevents wild single-frame jumps).
         is_outlier = False
+        confirmed_jump = False
         dt = (tf - self._last_sample_ts) if self._last_sample_ts is not None else (1.0 / 30.0)
         dt = max(dt, 1.0 / 120.0)
         if self.settings.outlier_velocity_px_per_s > 0.0:
-            dist = math.hypot(cx - self._last_output[0], cy - self._last_output[1])
+            # Compare successive observations. A stationary lock or a lagging
+            # filter must not repeatedly reject the same confirmed saccade.
+            dist = math.hypot(cx - self._last_accepted[0], cy - self._last_accepted[1])
             speed_raw = dist / dt
-            if speed_raw > self.settings.outlier_velocity_px_per_s:
+            if speed_raw > self.settings.outlier_velocity_px_per_s and dist > min(
+                self.settings.outlier_confirm_radius_px, self.settings.outlier_velocity_px_per_s / 30.0
+            ):
                 confirm_req = max(1, int(self.settings.outlier_confirm_frames))
                 if self._pending_outlier is not None:
                     if math.hypot(cx - self._pending_outlier[0], cy - self._pending_outlier[1]) <= self.settings.outlier_confirm_radius_px:
@@ -647,12 +668,14 @@ class GazeStabilizer:
                         is_element_locked=self._is_element_locked,
                         locked_duration_ms=self._locked_ms(tf),
                     )
+                confirmed_jump = True
                 self._pending_outlier = None
                 self._pending_outlier_count = 0
             else:
                 self._pending_outlier = None
                 self._pending_outlier_count = 0
 
+        self._last_accepted = (cx, cy)
         # Confidence-adaptive One Euro filter (computed strictly ONCE per frame so dt &
         # derivative velocity stay accurate in every tracking mode).
         conf = min(max(float(confidence), 0.0), 1.0)
@@ -667,6 +690,21 @@ class GazeStabilizer:
             # Calm, predictable steering while user holds an open hand (prevents whipping across cells).
             min_cutoff_eff = max(min_cutoff_eff, max(0.55, self.settings.min_cutoff * 1.15))
             beta_eff = max(beta_eff, max(0.004, self.settings.beta * 1.2))
+
+        continuous = (not open_hand_mode and not self.settings.blink_to_move_enabled
+                      and not self.settings.fixation_lock_enabled)
+        if continuous or (open_hand_mode and self._move_gesture_active):
+            # Small random excursions should not open up the speed-dependent
+            # cutoff. Estimate movement from the median of the latest three
+            # observations while still passing the current sample to the filter.
+            if confirmed_jump:
+                self._median_buf.clear()
+            elif len(self._median_buf) >= 2:
+                a, b = self._median_buf[-2], self._median_buf[-1]
+                center = (_median([a[0], b[0], cx]), _median([a[1], b[1], cy]))
+                scale = math.hypot(self.screen.physical_width, self.screen.physical_height)
+                movement = min(1.0, math.dist(center, self._last_output) / (0.055 * scale))
+                beta_eff *= 0.08 + 0.92 * movement ** 2
 
         fx, fy, speed, eff_cutoff = self._filter.filter(
             cx,
@@ -910,6 +948,23 @@ class GazeStabilizer:
                 locked_duration_ms=self._locked_ms(tf),
             )
 
+        # An explicit selection still overrides free tracking until gaze
+        # leaves the discovery area. Ordinary free movement has no lock.
+        if self._is_element_locked or self._ring_hold_radius_px:
+            radius = max(self._ring_hold_radius_px, self.settings.fixation_lock_radius_px)
+            if math.dist((mx, my), self._anchor) <= radius:
+                self._break_start_ts = None
+            elif self._break_start_ts is None:
+                self._break_start_ts = tf
+            elif (tf - self._break_start_ts) * 1000 >= self.settings.fixation_break_ms:
+                self.release_element_lock()
+                self.release_ring_hold()
+                self._break_start_ts = None
+            if self._is_element_locked or self._ring_hold_radius_px:
+                self._is_locked = True
+                return self.tick_fade(tf)
+        self._is_locked = False
+        self._locked_since_ts = None
         # --- Continuous One Euro Filter mode (when fixation lock is disabled) ---
         deadzone = max(0.0, float(self.settings.fixation_deadzone_px))
         if deadzone > 0.0 and math.hypot(fx - self._last_output[0], fy - self._last_output[1]) < deadzone:

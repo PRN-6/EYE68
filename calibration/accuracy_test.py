@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import random
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -15,7 +15,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QKeyEvent, QPainter, QPen, QScreen
 from PySide6.QtWidgets import QWidget
 
-from config.settings import ScreenInfo
+from config.settings import FilterSettings, ScreenInfo
+from filters.one_euro import GazeStabilizer
 
 
 @dataclass(frozen=True)
@@ -122,6 +123,8 @@ class AccuracyTestSession:
         self.condition_label = condition_label
         self.settle_ms = float(settle_ms)
         self.collect_ms = float(collect_ms)
+        if num_targets < 1:
+            raise ValueError("At least one target is required.")
         self.targets = generate_random_targets(num_targets=num_targets, seed=seed)
         self.current_index = 0
         self.phase = "idle"  # idle | settling | collecting | complete | cancelled
@@ -168,15 +171,19 @@ class AccuracyTestSession:
                 self._phase_start_ts = float(now_ts)
             return self.phase
 
-        if is_valid and filtered_px is not None:
+        if is_valid and filtered_px is not None and all(map(math.isfinite, filtered_px)):
             self._current.filtered_pts.append((float(filtered_px[0]), float(filtered_px[1])))
             if raw_px is not None:
                 self._current.raw_pts.append((float(raw_px[0]), float(raw_px[1])))
             self._current.latencies_ms.append(float(latency_ms))
 
         if elapsed_ms >= self.collect_ms:
-            if self._current.filtered_pts:
-                self._completed.append(self._current)
+            if len(self._current.filtered_pts) < 3:
+                if elapsed_ms < self.collect_ms + 1500.0:
+                    return self.phase
+                self.phase = "failed"
+                return self.phase
+            self._completed.append(self._current)
             self.current_index += 1
             if self.current_index >= len(self.targets):
                 self._build_report()
@@ -227,8 +234,8 @@ class AccuracyTestSession:
                 )
             )
 
-        err_arr = np.asarray(all_errs, dtype=np.float64) if all_errs else np.array([0.0])
-        lat_arr = np.asarray(all_lat, dtype=np.float64) if all_lat else np.array([0.0])
+        err_arr = np.asarray(all_errs, dtype=np.float64)
+        lat_arr = np.asarray(all_lat, dtype=np.float64)
         self.report = AccuracyReport(
             created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             condition_label=self.condition_label,
@@ -253,15 +260,23 @@ class AccuracyTestWindow(QWidget):
 
     test_completed = Signal(object)  # AccuracyReport
     test_cancelled = Signal()
+    test_failed = Signal(str)
 
     def __init__(
         self,
         session: AccuracyTestSession,
         target_screen: QScreen | None = None,
         accent_hex: str = "#D4FF00",
+        filter_settings: FilterSettings | None = None,
     ) -> None:
         super().__init__(None)
         self.session = session
+        # Measure the gaze estimate independently of an anchored cursor,
+        # gesture gate, grid or discovery selection.
+        continuous = replace(filter_settings or FilterSettings(), open_hand_move_enabled=False,
+                             blink_to_move_enabled=False, fixation_lock_enabled=False,
+                             fixation_deadzone_px=0.0)
+        self._filter = GazeStabilizer(continuous, session.screen)
         self.accent = QColor(accent_hex)
         self._last_gaze_local: QPointF | None = None
 
@@ -293,22 +308,37 @@ class AccuracyTestWindow(QWidget):
     def feed_sample(
         self,
         raw_px: tuple[float, float] | None,
-        filtered_px: tuple[float, float] | None,
+        confidence: float,
         latency_ms: float,
         is_valid: bool,
         now_ts: float,
     ) -> None:
-        if filtered_px is not None and is_valid:
+        x, y = raw_px or (None, None)
+        gaze = self._filter.update(x, y, confidence, now_ts, is_valid=is_valid)
+        is_valid = is_valid and raw_px is not None and gaze.valid and not gaze.is_outlier
+        filtered_px = (gaze.x, gaze.y) if is_valid else None
+        self._last_gaze_local = None
+        if filtered_px is not None:
             lx, ly = self.session.screen.physical_to_logical(filtered_px[0], filtered_px[1])
             self._last_gaze_local = QPointF(
                 lx - self.session.screen.logical_x,
                 ly - self.session.screen.logical_y,
             )
         phase = self.session.record(raw_px, filtered_px, latency_ms, is_valid, now_ts)
-        if phase == "complete" and self.session.report is not None:
+        if phase == "failed":
+            self._timer.stop()
+            self.hide()
+            self.test_failed.emit("Too few valid samples. Check your lighting and keep both eyes visible.")
+        elif phase == "complete" and self.session.report is not None:
             self._timer.stop()
             self.hide()
             self.test_completed.emit(self.session.report)
+
+    def closeEvent(self, event: Any) -> None:
+        self.session.cancel()
+        self._timer.stop()
+        self.test_cancelled.emit()
+        event.accept()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Escape:

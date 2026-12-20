@@ -29,12 +29,31 @@ import psutil
 
 from calibration.regression import compare_and_train_models
 from camera.capture import CameraCapture
-from config.settings import AppSettings, ScreenInfo
+from config.settings import AppSettings, FilterSettings, ScreenInfo
 from filters.one_euro import GazeStabilizer
 from tracking.eye_tracker import EyeTracker
 from tracking.face_tracker import FaceTracker
 from tracking.gaze_estimator import IRIS_FEATURE_NAMES, IrisLandmarkGazeBackend
 from tracking.head_pose import HeadPoseEstimator
+
+
+def _bench_free_gaze() -> dict[str, float]:
+    """Seeded 30 Hz fixation noise and step response, independent of camera accuracy."""
+    rng = np.random.default_rng(68)
+    targets = [[400, 700], [1500, 250], [1100, 660], [810, 400], [100, 100], [1540, 830]]
+    truth = np.repeat(targets, 90, axis=0)
+    inputs = truth + rng.normal(0, 40, truth.shape)
+    settings = FilterSettings(open_hand_move_enabled=False, fixation_lock_enabled=False)
+    stab = GazeStabilizer(settings, ScreenInfo.from_physical(1920, 1080))
+    outputs = [stab.update(x, y, 0.85, i / 30) for i, (x, y) in enumerate(inputs)]
+    predicted = np.array([(o.x, o.y) for o in outputs])
+    errors = np.linalg.norm(predicted - truth, axis=1).reshape(-1, 90)
+    raw = np.linalg.norm(inputs - truth, axis=1).reshape(-1, 90)
+    return {
+        "raw_stationary_rms_px": round(float(np.mean(raw[:, 30:] ** 2) ** 0.5), 2),
+        "filtered_stationary_rms_px": round(float(np.mean(errors[:, 30:] ** 2) ** 0.5), 2),
+        "mean_error_100ms_after_jump_px": round(float(errors[1:, 3].mean()), 2),
+    }
 
 
 def _bench_regression_and_filter(screen: ScreenInfo) -> dict[str, Any]:
@@ -241,6 +260,7 @@ def main() -> int:
         "cpu_physical": psutil.cpu_count(logical=False),
         "ram_total_gb": round(psutil.virtual_memory().total / (1024 ** 3), 1),
         "microbenchmarks": _bench_regression_and_filter(screen),
+        "synthetic_free_gaze": _bench_free_gaze(),
         "live_camera": [],
         "synthetic": [],
     }

@@ -328,10 +328,10 @@ class MobileOneGazeHybridBackend(GazeBackend):
     def reset(self) -> None:
         self._last_nn_pred = (0.0, 0.0, 0.0, 0.0)
 
-    def _run_nn(self, face: FaceDetection) -> tuple[float, float, float, float]:
+    def _run_nn(self, face: FaceDetection) -> tuple[float, float, float, float] | None:
         crop = _crop_face_for_nn(face)
         if crop is None:
-            return self._last_nn_pred
+            return None
 
         t0 = time.perf_counter()
         rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
@@ -356,10 +356,11 @@ class MobileOneGazeHybridBackend(GazeBackend):
         eye_result: BinocularEyeResult,
     ) -> GazeFeatures:
         # Skip heavy CNN inference during blinks (output cursor is frozen anyway).
+        self._last_nn_ms = 0.0
+        prediction = None
         if not eye_result.is_blinking and not eye_result.is_occluded:
-            nn_gx, nn_gy, nn_yaw, nn_pitch = self._run_nn(face)
-        else:
-            nn_gx, nn_gy, nn_yaw, nn_pitch = self._last_nn_pred
+            prediction = self._run_nn(face)
+        nn_gx, nn_gy, nn_yaw, nn_pitch = prediction or self._last_nn_pred
 
         tail_vals, bs_x, bs_y = _iris_and_pose_values(head_pose, eye_result)
         vec = np.asarray([nn_gx, nn_gy, nn_yaw, nn_pitch, *tail_vals], dtype=np.float64)
@@ -369,7 +370,7 @@ class MobileOneGazeHybridBackend(GazeBackend):
 
         finite = bool(np.all(np.isfinite(vec)))
         is_valid = bool(
-            finite
+            finite and prediction is not None
             and not eye_result.is_blinking
             and not eye_result.is_occluded
             and eye_result.confidence >= self.settings.min_gaze_confidence

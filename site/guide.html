@@ -70,15 +70,16 @@ run-dev.bat</pre>
       <aside class="band-aside">
         <span class="band-num">§ 02 — CALIBRATE</span>
         <h2>Posture <em>protocol.</em></h2>
-        <p>A clean 16-point eye-only calibration outperforms a rushed 25-point session with head sway every time.</p>
+        <p>Start with 16 points. Keep your head steady and use the accuracy test to see how well the profile works for you.</p>
       </aside>
       <ol class="spec-list numbered">
         <li><div><strong>Sit 40–50 cm away</strong> with the webcam level to your eyes (<code>pitch ≈ 0°</code>) and even front-facing light. Avoid windows behind you.</div></li>
         <li><div><strong>Start with 16-point</strong> calibration (<code>ESC</code> cancels, <code>R</code> restarts). Switch to 25-point only after confirming steady low head-motion drift.</div></li>
         <li><div><strong>Hold your head completely still</strong> and track dots with your eyes alone. Head-driven calibration weakens corner reach later.</div></li>
         <li><div><strong>Retry weak corners</strong> from the post-calibration error heatmap rather than restarting the full grid.</div></li>
-        <li><div><strong>Use Quick Drift Fix (4-pt)</strong> whenever you shift posture slightly in your chair.</div></li>
-        <li><div><strong>Keep <code>4×4 Grid Snap: ON</code></strong> (default) for steady cursor parking. Use <strong>Grid: Hidden</strong> and <strong>Circle: Hidden</strong> to keep overlays invisible.</div></li>
+        <li><div><strong>Select Free gaze</strong> to point continuously. Use <strong>Grid snap</strong> for cell centers, or choose <strong>Open hand</strong> to control when the cursor moves.</div></li>
+        <li><div><strong>Choose Session → Run test</strong> to check pointing error on ten new targets. After a posture change, select <strong>Correct drift</strong> and repeat the test.</div></li>
+        <li><div><strong>Gesture clicks are optional.</strong> New configurations start with clicks disabled. Check <strong>Settings → Gaze and gestures</strong> to see your saved preference.</div></li>
       </ol>
     </section>
 
@@ -138,12 +139,12 @@ build.bat               :: Auto (Nuitka -> self-test -> PyInstaller fallback)</p
             <tbody>
               <tr><td>Phase 1</td><td>Webcam pipeline, iris/pose tracking, 9/16/25-pt calibration, <code>#D4FF00</code> cursor, tray, hotkey, installer</td><td>Complete</td></tr>
               <tr><td>Hybrid Gaze</td><td>MobileOne-S0 ONNX, <code>eyeLook*</code> blendshapes, RBF, 4-pt drift fix, heatmap, Jump-and-Park</td><td>Shipped</td></tr>
-              <tr><td>Phase 2</td><td>Batched UIA (<code>GA_ROOT</code> + Desktop icons), 2-hand start/stop, middle-pinch cycle, index-pinch / 1F / 2F clicks, invisible 4×4 Grid Snap</td><td>Shipped*</td></tr>
+              <tr><td>Phase 2</td><td>Batched UIA (<code>GA_ROOT</code> + Desktop icons), 2-hand start/stop, 3-finger pinch cycle, index-pinch / strict 1F / 2F clicks, invisible 4×4 Grid Snap, Free gaze &amp; session dashboard</td><td>Shipped*</td></tr>
               <tr><td>Phase 3</td><td>Multi-monitor spanning, SmartScreen signing, DirectML option, clean-VM test matrix</td><td>Planned</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="note-line">* Post-<code>v0.1.0</code> desktop icon discovery (<code>cfda772</code>), 2-hand start/stop, and swapped pinch bindings are implemented on <code>fix/desktop-element-discovery</code>; installer rebuild and live webcam validation are pending.</p>
+        <p class="note-line">* Post-<code>v0.1.0</code> desktop icon discovery (<code>cfda772</code>, PR #4), strict click checks (PR #2), 2-hand start/stop, 3-finger pinch cycling, and session/free-gaze updates live on <code>feat/three-finger-pinch-and-two-hand-control</code>; installer rebuild and live webcam validation are pending.</p>
       </div>
     </section>
   </main>

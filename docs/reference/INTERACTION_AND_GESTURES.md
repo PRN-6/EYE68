@@ -36,26 +36,27 @@ Distances are normalized by `hand_scale = dist(wrist[0], middle_mcp[9])` for cam
 | **2 hands (standby)** | `hand_count >= 2` for `two_hand_start_hold_frames = 4` consecutive snapshots (`two_hand_start_enabled = True`) | Start trigger | Transitions smoothly from `STANDBY (2 HANDS)` into `start_tracking()` without reopening the webcam. |
 | **2 open hands (tracking)** | `open_hand_count >= 2` (`is_open_hand_pose`) for `5` frames **and** `≥ 0.55 s` (after `2.0 s` release-latched cooldown) | Stop trigger | Returns tracking to `STANDBY (2 HANDS)` without bounce. (`Ctrl+Alt+Shift+E` and errors hard-stop and release the camera.) |
 | **1 open hand** | All 4 fingers extended & `pinch_ratio >= 0.45` (`hold=2`, `release=2` frames) | `move_cursor_active = True` | Unlocks eye-gaze steering; latches clicks & blocks pinch/click poses while active. Fist or lowering hand locks at `0.00 px` shake. |
-| **Thumb + middle pinch** | `dist(thumb[4], middle[12]) / hand_scale <= 0.37` for `2` frames, `middle < index - 0.05`, `not fist_pose`, `not mid_closed` (`open >= 0.45`, `260 ms` cooldown) | `PINCH_CYCLE` | Advances strictly **one** detected element per deliberate pinch and calls `snap_to_element()`. |
-| **Thumb + index pinch** | `dist(thumb[4], index[8]) / hand_scale <= 0.37` for `2` frames, `index <= middle`, `not fist_pose` (`open >= 0.45`, `500 ms` click cooldown) | `SINGLE_CLICK` | Calls `ClickExecutor.click(tx, ty, double=False)` **strictly once per pinch**. |
-| **1 finger (index only)** | Index extended, middle/ring/pinky not extended, `pinch_ratio >= 0.56`, outside both `550 ms` release guards, held for `5` frames *(kept active alongside index pinch)* | `SINGLE_CLICK` | Calls `ClickExecutor.click(tx, ty, double=False)` **once per hold**; resets after `3` neutral frames (`500 ms` cooldown). |
-| **2 fingers (index + middle)** | Index & middle extended, ring/pinky not extended, `pinch_ratio >= 0.56`, outside both `550 ms` release guards, held for `5` frames | `DOUBLE_CLICK` | Calls `ClickExecutor.click(tx, ty, double=True)` **once per hold**; resets after `3` neutral frames (`500 ms` cooldown). |
+| **3-finger pinch (thumb + index + middle)** | Both `index` and `middle` tips `≤ 0.37 × hand_scale` from thumb for `2` frames, `not fist_pose`, `not (idx_closed and mid_closed)`; stays latched until **both** open `≥ 0.45` (`260 ms` cooldown) | `PINCH_CYCLE` | Advances strictly **one** detected element per deliberate pinch and calls `snap_to_element()`. Lifting middle early cannot click. |
+| **Thumb + index pinch (middle apart)** | `dist(thumb[4], index[8]) / hand_scale <= 0.37` **and** `middle_pinch_ratio >= max(0.45, 0.37 + 0.14)` (`0.51`) for `max(4, pinch_hold_frames + 2) = 4` frames, `not fist_pose` (`open >= 0.45`, `500 ms` click cooldown) | `SINGLE_CLICK` | Calls `ClickExecutor.click(tx, ty, double=False)` **strictly once per pinch**. Staggered 3-finger pinches cancel click buildup cleanly. |
+| **1 finger (index only)** | Index extended, **thumb, middle, ring, and pinky ALL closed** (`_is_thumb_closed`, `_is_finger_closed`), `pinch_ratio >= 0.56`, outside both `550 ms` release guards, held for `5` frames *(kept active alongside index pinch)* | `SINGLE_CLICK` | Calls `ClickExecutor.click(tx, ty, double=False)` **once per hold**; resets after `3` neutral frames (`500 ms` cooldown). |
+| **2 fingers (index + middle)** | Index & middle extended, **thumb, ring, and pinky ALL closed**, `pinch_ratio >= 0.56`, outside both `550 ms` release guards, held for `5` frames | `DOUBLE_CLICK` | Calls `ClickExecutor.click(tx, ty, double=True)` **once per hold**; resets after `3` neutral frames (`500 ms` cooldown). |
 
 Additional safeguards:
-- Separate `post_pinch_click_guard_ms` (`550 ms`) release guards for index pinch and middle pinch block cross-triggers (cycle→click or click→cycle) and stray 1-/2-finger pose clicks.
-- `fist_pose` (`_is_finger_closed` on all 4 fingers) prevents closing into a fist from firing either pinch; `not mid_closed` prevents tucked-thumb poses from falsely cycling.
+- Separate `post_pinch_click_guard_ms` (`550 ms`) release guards for 3-finger cycle pinch and index-only click pinch block cross-triggers (cycle→click or click→cycle) and stray 1-/2-finger pose clicks.
+- `fist_pose` (`_is_finger_closed` on all 4 fingers) prevents closing into a fist from firing either pinch; `not (idx_closed and mid_closed)` prevents tucked-finger fists from cycling.
 - Mid-transition open palm (`is_open_hand_pose`) clears click streaks so raising or lowering an open hand never fires a stray 1-/2-finger click.
 
 ## 4. Discovery Ring Overlay (`overlay/discovery_overlay.py`)
 
 - Frameless, transparent, topmost, click-through, tool-window, no-activate Win32 overlay sized tightly around the ring/cell and element boxes.
-- Draws optional outer dashed circle / radar sweep (`set_show_circle(visible)`), **non-overlapping numbered badges**, highlighted pill label anchored snugly below the active grid cell (`clip_rect_phys`) or ring (`idx-pinch/1-finger=click  2-finger=double` / `Pinch thumb+middle to cycle`), and expanding single/double-click ripple (`0.45 s`).
+- Draws optional outer dashed circle / radar sweep (`set_show_circle(visible)`), **non-overlapping numbered badges**, highlighted pill label anchored snugly below the active grid cell (`clip_rect_phys`) or ring (`idx-pinch/1-finger=click  2-finger=double` / `Pinch thumb+index+middle to cycle`), and expanding single/double-click ripple (`0.45 s`).
 
 ## 5. Isolated Click Execution (`interaction/click_executor.py`)
 
 - **Sole module** permitted to invoke Win32 `SendInput` (enforced by `tests/test_overlay_and_safety.py`).
 - Maps physical screen coordinates across multi-monitor virtual desktop bounds (`SM_XVIRTUALSCREEN`, `SM_YVIRTUALSCREEN`, `SM_CXVIRTUALSCREEN`, `SM_CYVIRTUALSCREEN`) to `[0, 65535]`.
-- Toggleable at runtime via dashboard Settings and system tray (`Enable Click Actions`); supports `dry_run=True` for safe testing.
+- Checks `SendInput` return values and issues a best-effort left-button release fallback if Windows rejects a combined event.
+- Toggleable at runtime via dashboard Settings (**Allow gesture clicks in Windows**) and system tray (`Enable Click Actions`); supports `dry_run=True` for safe testing.
 
 ## 6. Key `InteractionSettings` Defaults (`config/settings.py`)
 
@@ -65,13 +66,13 @@ Additional safeguards:
 | `show_circle` | `False` | Hidden by default; toggleable in Controls, Settings & tray (`Show Circle`) |
 | `ring_appear_delay_ms` / `ring_radius_px` | `160.0` / `140` | Dwell delay & circle radius (physical px) |
 | `max_detected_elements` | `60` | Free-ring element cap (`max_elements_per_cell=80` in Grid Snap mode) |
-| `enable_hand_gestures` / `enable_click_actions` | `True` / `True` | Both toggleable in UI/tray |
+| `enable_hand_gestures` / `enable_click_actions` | `True` / `False` | Windows clicks default OFF for new configs; both toggleable in UI/tray |
 | `two_hand_start_enabled` / `two_hand_start_hold_frames` | `True` / `4` | Auto-start on 2 hands in standby & stop on 2 open hands while tracking |
 | `open_hand_hold_frames` / `release_frames` | `2` / `2` | Debounce for open-hand move gate |
-| `pinch_close_ratio` / `pinch_open_ratio` | `0.37` / `0.45` | Shared pinch hysteresis (index & middle) |
-| `pinch_hold_frames` / `pinch_cooldown_ms` | `2` / `260.0` | Pinch debounce & middle-pinch cycle cooldown |
-| `pinch_repeat_hold_ms` | `0.0` | Strictly 1 element per deliberate middle pinch |
-| `post_pinch_click_guard_ms` | `550.0` | Mutual post-pinch guard after index or middle pinch/release |
+| `pinch_close_ratio` / `pinch_open_ratio` | `0.37` / `0.45` | Shared pinch hysteresis (index-only & 3-finger pinch) |
+| `pinch_hold_frames` / `pinch_cooldown_ms` | `2` / `260.0` | 3-finger pinch debounce/cooldown (`max(4, hold+2)=4` for index-only click) |
+| `pinch_repeat_hold_ms` | `0.0` | Strictly 1 element per deliberate 3-finger pinch |
+| `post_pinch_click_guard_ms` | `550.0` | Mutual post-pinch guard after 3-finger or index-only pinch/release |
 | `one_finger_min_pinch_ratio` | `0.56` | Minimum thumb separation for 1-/2-finger clicks |
 | `finger_click_hold_frames` / `release_frames` | `5` / `3` | Hold-debounce & neutral-reset frame counts |
 | `click_cooldown_ms` | `500.0` | Minimum interval between clicks (index pinch, 1-finger, 2-finger) |
