@@ -209,6 +209,79 @@ def test_click_gestures_reject_open_thumb_and_half_open_fingers() -> None:
         assert rec.update(two_thumb_open, t).event_type == GestureEventType.NONE
 
 
+def test_middle_pinch_single_click_fires_once_and_excludes_index_pinch_and_fist() -> None:
+    cfg = InteractionSettings(
+        pinch_close_ratio=0.37,
+        pinch_open_ratio=0.45,
+        pinch_hold_frames=2,
+        pinch_cooldown_ms=200.0,
+        post_pinch_click_guard_ms=500.0,
+        click_cooldown_ms=400.0,
+    )
+    rec = GestureRecognizer(cfg)
+
+    # Thumb + middle finger touching out in front of palm (middle not curled into palm; index apart).
+    middle_pinch = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True, thumb_closed=False)
+    middle_pinch[12] = (0.48, 0.44, 0.0)
+    middle_pinch[4] = (0.45, 0.45, 0.0)  # middle_dist ≈ 0.032 (0.16 ratio), index_dist ≈ 0.17 (0.85 ratio)
+
+    neutral = _hand_pose(pinch_dist=0.16, index_tip_y=0.28, others_curled=True, thumb_closed=False)
+    neutral[12] = (0.50, 0.30, 0.0)  # open fingers apart
+
+    fist = _hand_pose(index_tip_y=0.62, others_curled=True, thumb_closed=True)
+    fist[4] = (0.50, 0.60, 0.0)  # thumb sitting directly over curled middle/index tips
+
+    t = 0.0
+    # Frame 1 -> streak=1, no click yet; Frame 2 -> SINGLE_CLICK once!
+    assert rec.update(middle_pinch, t).event_type == GestureEventType.NONE
+    t += 0.033
+    ev = rec.update(middle_pinch, t)
+    assert ev.event_type == GestureEventType.SINGLE_CLICK
+    assert "MIDDLE PINCH" in ev.debug_state
+
+    # Holding thumb + middle continuously MUST NOT fire a second click.
+    for _ in range(30):
+        t += 0.033
+        assert rec.update(middle_pinch, t).event_type == GestureEventType.NONE
+
+    # Release -> wait past cooldown -> pinch again fires once!
+    t += 0.10
+    assert rec.update(neutral, t).event_type == GestureEventType.NONE
+    t += 0.60
+    assert rec.update(middle_pinch, t).event_type == GestureEventType.NONE
+    t += 0.033
+    assert rec.update(middle_pinch, t).event_type == GestureEventType.SINGLE_CLICK
+
+    # Release middle pinch -> immediate 1-finger pose inside guard MUST NOT double-fire click!
+    t += 0.05
+    assert rec.update(neutral, t).event_type == GestureEventType.NONE
+    one_finger = _hand_pose(index_tip_y=0.25, others_curled=True, thumb_closed=True)
+    for _ in range(6):
+        t += 0.04
+        assert rec.update(one_finger, t).event_type == GestureEventType.NONE
+
+    # Closed fist MUST NOT fire middle pinch!
+    t += 0.70
+    for _ in range(5):
+        t += 0.033
+        assert rec.update(fist, t).event_type == GestureEventType.NONE
+
+    # Simultaneous thumb + index pinch (closer to index) fires PINCH_CYCLE, NOT SINGLE_CLICK!
+    index_pinch = _hand_pose(pinch_dist=0.03, index_tip_y=0.40, others_curled=True, thumb_closed=False)
+    index_pinch[12] = (0.50, 0.43, 0.0)  # middle moderately close, index clearly closer
+    t += 0.70
+    assert rec.update(index_pinch, t).event_type == GestureEventType.NONE
+    t += 0.033
+    assert rec.update(index_pinch, t).event_type == GestureEventType.PINCH_CYCLE
+
+    # Releasing index pinch -> immediate middle pinch inside guard MUST NOT click!
+    t += 0.05
+    assert rec.update(neutral, t).event_type == GestureEventType.NONE
+    for _ in range(5):
+        t += 0.04
+        assert rec.update(middle_pinch, t).event_type == GestureEventType.NONE
+
+
 def test_open_hand_gesture_unlocks_and_fist_locks_cleanly() -> None:
     cfg = InteractionSettings(open_hand_hold_frames=2, open_hand_release_frames=2, pinch_open_ratio=0.45)
     rec = GestureRecognizer(cfg)
