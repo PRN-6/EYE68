@@ -53,7 +53,7 @@ class Eye68TrayIcon(QObject):
         self._act_overlay.triggered.connect(self.toggle_overlay_requested.emit)
         self._menu.addAction(self._act_overlay)
 
-        self._act_grid = QAction("4×4 Grid Mode", self._menu)
+        self._act_grid = QAction("Grid Snap", self._menu)
         self._act_grid.setCheckable(True)
         self._act_grid.setChecked(True)
         self._act_grid.toggled.connect(self.toggle_grid_mode_requested.emit)
@@ -73,7 +73,7 @@ class Eye68TrayIcon(QObject):
 
         self._act_clicks = QAction("Enable Click Actions", self._menu)
         self._act_clicks.setCheckable(True)
-        self._act_clicks.setChecked(True)
+        self._act_clicks.setChecked(False)
         self._act_clicks.toggled.connect(self.toggle_click_actions_requested.emit)
         self._menu.addAction(self._act_clicks)
 
@@ -127,6 +127,9 @@ class Eye68TrayIcon(QObject):
         self._act_circle.blockSignals(False)
 
     def set_running(self, running: bool, status_text: str = "") -> None:
+        if getattr(self, "_running_status", None) == (running, status_text):
+            return
+        self._running_status = (running, status_text)
         self._act_start.setEnabled(not running)
         self._act_stop.setEnabled(running)
         if status_text:

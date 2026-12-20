@@ -43,11 +43,11 @@ User settings, calibration profiles, accuracy/benchmark reports, and rotating lo
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Latest verified result (2026-12-19, Windows 11, Python 3.12.10): **`59 passed in 9.78s`**.
+Latest verified result (2026-12-20, Windows 11, Python 3.12.10, `feat/three-finger-pinch-and-two-hand-control`): **`75 passed`**.
 
 For headless CI runs, set `$env:QT_QPA_PLATFORM = "offscreen"`. Native Win32 `GWL_EXSTYLE` checks run when `QT_QPA_PLATFORM=windows`.
 
-### Test Suite Coverage (8 Modules, 59 Tests)
+### Test Suite Coverage (9 Modules, 75 Tests)
 
 | Test Module | Tests | Coverage |
 | --- | ---: | --- |
@@ -55,10 +55,11 @@ For headless CI runs, set `$env:QT_QPA_PLATFORM = "offscreen"`. Native Win32 `GW
 | `tests/test_coordinate_mapping.py` | 6 | `ScreenInfo` DPI roundtrips (100%–200%, negative origins), clamping, `AppSettings` JSON roundtrip |
 | `tests/test_desktop_integration.py` | 7 | `%LOCALAPPDATA%\EYE68`, bundled assets, hotkey parser, HKCU startup toggle (default off), single-instance guard, negative-origin multi-monitor mapping, tray initialization |
 | `tests/test_grid_mode.py` | 14 | Grid partitioning, overlap area accuracy, border selection & hysteresis, smoothstep glide, calibration-anchored corner snapping, RBF anchor inference, strict cell ownership, `show_circle`/`show_grid_overlay` defaults & invisible-overlay check, `GridSettings` roundtrip, Win32 overlay styles |
-| `tests/test_interaction.py` | 8 | Element dedupe & wrapper pruning, non-overlapping badges, probe offsets, pinch hysteresis, post-pinch click guard, open-hand move / fist-lock, latched 1-finger click & 2-finger double-click, `ClickExecutor` disabled & dry-run safety |
+| `tests/test_interaction.py` | 13 | Element dedupe, wrapper pruning & desktop icon tile retention, non-overlapping badges, probe offsets, 3-finger pinch cycling hysteresis (incl. early middle-release), staggered 3-finger cancellation, index-only pinch click & fist/mutual guards, post-pinch click guard, open-hand move / fist-lock, 2-hand start & 2-open-hand stop detectors, strict closed-thumb 1-/2-finger click checks, `ClickExecutor` disabled & dry-run safety |
 | `tests/test_one_euro.py` | 9 | 1D smoothing, 2D saccade tracking, outlier rejection vs confirmed saccades, blink freeze/fade/clamp, confidence-adaptive smoothing, Jump-and-Park fixation-lock, open-hand gating |
 | `tests/test_overlay_and_safety.py` | 2 | Safety-isolation audit (only `interaction/click_executor.py` may call OS click APIs), `VirtualCursorOverlay` Win32 extended styles & opacity |
-| `tests/test_tracking_math.py` | 5 | Head-pose Euler signs, iris direction/blink/fusion, `eyeLook*` blendshapes & sub-pixel pupil refinement, `MobileOneGazeHybridBackend` bin decoding, pluggable `GazeBackend` registration |
+| `tests/test_session_and_motion.py` | 8 | Session dashboard controls, safe default click-actions off, Free gaze / Fixation / Open hand / Blink mode transitions, isolated accuracy-test filter |
+| `tests/test_tracking_math.py` | 8 | Head-pose Euler signs, iris direction/blink/fusion, `eyeLook*` blendshapes & sub-pixel pupil refinement, `MobileOneGazeHybridBackend` bin decoding, pluggable `GazeBackend` registration |
 
 ## Benchmarking
 

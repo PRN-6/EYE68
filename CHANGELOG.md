@@ -6,7 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **Session Dashboard, Free Gaze & Motion Modes (`feat/three-finger-pinch-and-two-hand-control`)**:
+  - Added `ui/preview.py`, redesigned `ui/dashboard.py` (`docs/images/dashboard-session.png`), and added `Free gaze`, `Fixation`, `Open hand`, and `Blink` cursor-movement modes with velocity carryover and an isolated continuously moving accuracy-test filter (`calibration/accuracy_test.py`).
+  - Defaulted `InteractionSettings.enable_click_actions = False` for new configurations (and added `SendInput` return-value checks + release fallback in `interaction/click_executor.py`).
+  - Added `tests/test_session_and_motion.py` (`8` tests) and expanded `tests/test_tracking_math.py` (`8` tests); seeded `--no-camera` motion benchmark support in `benchmark.py`.
+- **Desktop Icon Discovery & Foreground Re-scan (`cfda772`, merged via PR #4 `5be360a`)**:
+  - `interaction/element_detector.py`: added `_find_desktop_listview_hwnd()` resolving Windows Desktop `SysListView32` under `Progman` or `WorkerW`, skipped bare desktop containers / `#32769` from `FindAllBuildCache`, upgraded `_top_level_window_for()` with a `win32gui.GetAncestor(hwnd, GA_ROOT)` fast path (64-hop UIA fallback), and exempted compact named icon tiles (`w ≤ 160`, `h ≤ 140`) from the pattern-less `ListItem`/`DataItem` height filter.
+  - `main.py`: tracked external foreground HWND (`_current_external_fg_hwnd()` / `_last_scan_fg_hwnd`) to re-scan the active grid cell on window switches/minimizes, plus a single `0.65 s` retry when a Grid Mode scan returns `0` elements mid-animation.
+  - `tests/test_interaction.py`: added `test_element_dedupe_keeps_compact_desktop_icon_tiles_without_patterns`.
+- **Two-Hand Start / Two-Open-Hand Stop Toggle (`fe12b13`, `bd8afd5`, `0405da9`)**:
+  - `config/settings.py`: added `InteractionSettings.two_hand_start_enabled = True` and `two_hand_start_hold_frames = 4`.
+  - `interaction/gesture_controller.py`: extracted `is_open_hand_pose()` and added `TwoHandStartDetector` (`hold_frames`, `min_hold_sec`, `disarm_until(..., require_release=...)`).
+  - `tracking/hand_tracker.py`: switched MediaPipe `HandLandmarker` to `num_hands=2`, added `hand_count` and `open_hand_count` to `HandSnapshot`, and added `set_standby_only(bool)` (`~10 Hz` idle standby skipping 2 of 3 frames).
+  - `main.py`: launched `STANDBY (2 HANDS)` on startup (seamless camera handoff into tracking), added `_two_hand_stopper` (`hold_frames=5`, `min_hold_sec=0.55 s`, release-latched, `2.0 s` cooldown), and ensured **Emergency Stop (`Ctrl+Alt+Shift+E`)** and errors hard-stop without re-arming standby.
+  - `ui/dashboard.py`: added checkbox `"Use two hands to start and stop"`.
+  - `tests/test_interaction.py`: added `test_two_hand_start_detector_requires_consecutive_frames_and_respects_disarm` and `test_two_open_hand_stop_requires_release_and_hold_duration`.
+
+### Changed
+
+- **3-Finger Pinch Cycling & Strict 1-/2-Finger Click Checks (`bd8afd5`, PR #2 `6e1b55d`, `0405da9`)**:
+  - `interaction/gesture_controller.py`: mapped **3-finger pinch (`thumb + index + middle`) → `PINCH_CYCLE`** (strictly 1 step per pinch, `not fist_pose`, `not (idx_closed and mid_closed)`, latched until **both** fingers open past `pinch_open_ratio`) and **thumb + index pinch ONLY → `SINGLE_CLICK`** (requires `middle_pinch_ratio >= max(open_ratio, close_ratio + 0.14)` and `4`-frame confirmation hold `max(4, pinch_hold_frames + 2)` so staggered 3-finger pinches cancel click buildup), with separate `550 ms` release guards and strict closed-thumb / curled-finger checks (`_is_thumb_closed()`, `_is_finger_closed()`) for 1-finger and 2-finger pose clicks.
+  - `overlay/discovery_overlay.py`, `main.py`: updated hints/labels to `"Pinch thumb+index+middle to cycle"`, `"idx-pinch/1-finger=click  2-finger=double"`, and `"3-finger pinch to cycle"`.
+  - `tests/test_interaction.py`: updated pinch hysteresis (incl. early middle-release guard), staggered 3-finger pinch & index-only click tests, and strict thumb/finger rejection tests (`13` interaction tests; **`75 passed`** across `9` modules).
 
 ## [0.1.0] - 2026-12-19 (Pre-release)
 

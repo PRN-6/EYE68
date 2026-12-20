@@ -32,7 +32,7 @@
 
   <main class="wrap">
     <section class="page-header">
-      <p class="spec-kicker"><span>PLATE 03</span><span>ADR 001–019</span><span>THREAD TOPOLOGY</span></p>
+      <p class="spec-kicker"><span>PLATE 03</span><span>ADR 001–021</span><span>THREAD TOPOLOGY</span></p>
       <h1>Decoupled signal<br /><em>architecture.</em></h1>
       <p>
         Camera capture, neural gaze inference, hand tracking, UI Automation queries, and Qt rendering operate on
@@ -58,17 +58,17 @@
         │                └──────────────────────────┘                     │
         ▼                                                                 ▼
 [HAND THREAD]                                              [CLICK-THROUGH OVERLAYS]
-┌────────────────────┐   Open Hand / Pinch / 1F / 2F       ┌──────────────────────────────┐
-│ HandTrackerWorker  │────────────────────────────────────▶│ · <span class="hi">#D4FF00 Virtual Cursor</span>       │
-│ MediaPipe 1-hand   │                                     │ · GridOverlay (hidden def.)  │
+┌────────────────────┐   2H Start/Stop · 1H Move           ┌──────────────────────────────┐
+│ HandTrackerWorker  │   3F Pinch · Idx Pinch · 1F / 2F    │ · <span class="hi">#D4FF00 Virtual Cursor</span>       │
+│ MediaPipe 2-hand   │────────────────────────────────────▶│ · GridOverlay (hidden def.)  │
 └────────────────────┘                                     │ · DiscoveryRingOverlay       │
                                                            └──────────────┬───────────────┘
 [UIA COM THREAD]  ◀─────── clip_rect = active cell ───────────────────────┘
 ┌────────────────────────────────────────────────────────┐
-│ ElementDetector: FindAllBuildCache (strict cell center)│───▶ Numbered badges [1..N]
+│ ElementDetector: FindAllBuildCache (GA_ROOT + Desktop) │───▶ Numbered badges [1..N]
 └────────────────────────────────────────────────────────┘
                                                            [ISOLATED OPT-IN]
-                    1-finger / 2-finger hold ─────────────▶ interaction/click_executor.py
+                    Idx pinch / 1F / 2F ──────────────────▶ interaction/click_executor.py
                                                             (ONLY module using SendInput)</pre>
     </section>
 
@@ -148,7 +148,7 @@
         <li><div><strong>Lighting &amp; eyewear</strong> — Strong backlighting, dim rooms, or glasses glare lower iris and hand-landmark confidence.</div></li>
         <li><div><strong>Single active monitor</strong> — Switching monitors works, but spanning one calibration across multiple displays simultaneously is planned for Phase 3.</div></li>
         <li><div><strong>Custom GPU UIs</strong> — Games and custom-rendered canvases expose sparse Windows UI Automation trees.</div></li>
-        <li><div><strong>Release validation notes</strong> — The baseline FPS/latency table predates MobileOne-S0 &amp; Phase 2, and the unsigned installer has not yet been tested on a clean Windows VM without Python installed.</div></li>
+        <li><div><strong>Release validation notes</strong> — The baseline FPS/latency table predates MobileOne-S0 &amp; Phase 2, and the unsigned installer has not yet been rebuilt for post-<code>v0.1.0</code> commits or tested on a clean Windows VM without Python installed.</div></li>
       </ol>
     </section>
   </main>

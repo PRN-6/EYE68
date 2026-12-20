@@ -8,7 +8,6 @@ replaces, or injects events into the real Windows mouse cursor.
 from __future__ import annotations
 
 import logging
-import math
 import sys
 import time
 from typing import Any
@@ -97,6 +96,8 @@ class VirtualCursorOverlay(QWidget):
         )
         self._gliding: bool = False
         self._glide_start_ts: float = 0.0
+        self._velocity = (0.0, 0.0)
+        self._tangent = (0.0, 0.0)
         self._glide_duration_s: float = 0.16
         self._glide_from: tuple[float, float] = self._logical_pos
         self._glide_to: tuple[float, float] = self._logical_pos
@@ -120,6 +121,10 @@ class VirtualCursorOverlay(QWidget):
         self._rebuild_size_and_cache()
         self._reposition_widget()
 
+    @property
+    def displayed_position(self) -> tuple[float, float]:
+        return self.screen.logical_to_physical(*self._logical_pos)
+
     def _window_extent(self) -> int:
         # Extra padding guarantees glow never clips at widget borders.
         pad = max(8, int(self.settings.glow_radius_px)) + int(self.settings.outline_width_px) + 4
@@ -129,6 +134,7 @@ class VirtualCursorOverlay(QWidget):
         ext = self._window_extent()
         key = (
             ext,
+            self.screen.device_pixel_ratio,
             self.settings.color_hex,
             int(self.settings.radius_px),
             round(float(self.settings.outline_width_px), 2),
@@ -210,7 +216,8 @@ class VirtualCursorOverlay(QWidget):
         lx, ly = self._logical_pos
         top_left_x = int(round(lx - ext * 0.5))
         top_left_y = int(round(ly - ext * 0.5))
-        self.move(top_left_x, top_left_y)
+        if self.x() != top_left_x or self.y() != top_left_y:
+            self.move(top_left_x, top_left_y)
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
@@ -225,15 +232,20 @@ class VirtualCursorOverlay(QWidget):
 
     def update_settings(self, settings: OverlaySettings, screen: ScreenInfo | None = None) -> None:
         self.settings = settings
-        if screen is not None:
+        if screen is not None and screen != self.screen:
             self.screen = screen
+            self._gliding = False
+            self._velocity = (0.0, 0.0)
+            self._logical_pos = self._glide_to = screen.norm_to_logical(0.5, 0.5)
+            self._fade_opacity = 0.0
+            self.hide()
         self._rebuild_size_and_cache()
         self._reposition_widget()
         self.update()
         if not settings.enabled:
             self.hide()
-        elif self._fade_opacity > 0.01 and not self.isVisible():
-            self.show()
+        # Only a tracking update may show the cursor. A settings edit after
+        # stopping or during calibration must not resurrect the last position.
 
     def tick_animation(self, now_ts: float | None = None) -> None:
         """Advance calm smoothstep ease-in-out glide at UI refresh rate (60 Hz)."""
@@ -241,10 +253,18 @@ class VirtualCursorOverlay(QWidget):
             return
         now = time.perf_counter() if now_ts is None else float(now_ts)
         t = min(1.0, max(0.0, (now - self._glide_start_ts) / max(0.04, self._glide_duration_s)))
+        # Cubic Hermite interpolation reduces to smoothstep from rest. On
+        # retarget, carry forward the current velocity, ending at rest.
         eased = t * t * (3.0 - 2.0 * t)
-        lx = self._glide_from[0] + (self._glide_to[0] - self._glide_from[0]) * eased
-        ly = self._glide_from[1] + (self._glide_to[1] - self._glide_from[1]) * eased
-        self._logical_pos = (lx, ly)
+        delta = tuple(b - a for a, b in zip(self._glide_from, self._glide_to))
+        self._logical_pos = tuple(
+            a + d * eased + m * t * (1 - t) ** 2
+            for a, d, m in zip(self._glide_from, delta, self._tangent)
+        )
+        self._velocity = tuple(
+            (6 * t * (1 - t) * d + (1 - t) * (1 - 3 * t) * m) / self._glide_duration_s
+            for d, m in zip(delta, self._tangent)
+        )
         if t >= 1.0:
             self._logical_pos = self._glide_to
             self._gliding = False
@@ -268,27 +288,35 @@ class VirtualCursorOverlay(QWidget):
         self._fade_opacity = max(0.0, min(1.0, float(fade_opacity)))
         now = time.perf_counter() if now_ts is None else float(now_ts)
 
-        if smooth_glide:
-            dist_target = math.hypot(target[0] - self._glide_to[0], target[1] - self._glide_to[1])
-            dist_cur = math.hypot(target[0] - self._logical_pos[0], target[1] - self._logical_pos[1])
-            if dist_cur >= 4.0 and (not self._gliding or dist_target >= 2.0):
+        if is_frozen and self._fade_opacity > 0:
+            self._gliding = False
+            self._glide_to = self._logical_pos
+            self._velocity = (0.0, 0.0)
+        elif smooth_glide and self._fade_opacity > 0 and self.isVisible():
+            # Advance the old segment *before* accepting a new target, even
+            # when every display tick brings a new camera position.
+            self.tick_animation(now)
+            if target != self._glide_to:
                 self._glide_from = self._logical_pos
                 self._glide_to = target
                 self._glide_start_ts = now
-                self._glide_duration_s = max(0.06, float(glide_ms) / 1000.0)
+                self._glide_duration_s = max(0.04, float(glide_ms) / 1000.0)
+                # A slope in [0, 3] times the remaining distance is monotone.
+                self._tangent = tuple(
+                    max(min(0.0, 3 * (b - a)), min(max(0.0, 3 * (b - a)), v * self._glide_duration_s))
+                    for a, b, v in zip(self._glide_from, target, self._velocity)
+                )
                 self._gliding = True
-            if self._gliding:
-                self.tick_animation(now)
-            else:
-                self._logical_pos = target
         else:
             self._gliding = False
+            self._velocity = (0.0, 0.0)
             self._glide_to = target
             self._logical_pos = target
 
         if is_frozen != self._is_frozen:
             self._is_frozen = is_frozen
             self._rebuild_size_and_cache()
+            self.update()
 
         effective_alpha = self._fade_opacity * max(0.0, min(1.0, float(self.settings.opacity)))
         if not self.settings.enabled or effective_alpha <= 0.01:
@@ -299,8 +327,8 @@ class VirtualCursorOverlay(QWidget):
         if not self.isVisible():
             self.show()
         self._reposition_widget()
-        self.setWindowOpacity(effective_alpha)
-        self.update()
+        if abs(self.windowOpacity() - effective_alpha) >= 1 / 255:
+            self.setWindowOpacity(effective_alpha)
 
     def paintEvent(self, _event: Any) -> None:
         if self._pixmap_cache is None:

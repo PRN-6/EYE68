@@ -177,6 +177,36 @@ def test_gaze_backend_pluggable_interface() -> None:
     assert b.feature_names == ("yaw", "pitch")
 
 
+def test_rejects_malformed_geometry_and_ignores_an_occluded_iris() -> None:
+    tracker = EyeTracker(TrackingSettings())
+    face = _make_synthetic_face(iris_shift_x_px=-3.0)
+    pose = HeadPoseEstimator().estimate(face)
+    face.landmarks_px[468, 0] += 32
+    result = tracker.update(face, pose)
+    assert result.right.is_occluded
+    assert result.right_weight == 0 and result.left_weight == 1
+    assert result.fused_u == result.left.u_iris
+    assert result.confidence > 0.22
+    face.landmarks_px[473, 0] = np.nan
+    assert tracker.update(face, pose) is None
+
+
+def test_refinement_rejects_lone_edge_and_flat_image() -> None:
+    image = np.full((80, 80, 3), 210, dtype=np.uint8)
+    origin = np.array([40.0, 40.0])
+    for level in (210, 20):
+        image[:36] = level
+        np.testing.assert_equal(_refine_iris_center_subpixel(image, origin, 18, 45), origin)
+
+
+def test_inconsistent_binocular_signals_are_low_confidence() -> None:
+    face = _make_synthetic_face(iris_shift_x_px=11)
+    face.landmarks_px[468:473, 0] -= 22
+    tracker = EyeTracker(TrackingSettings())
+    result = tracker.update(face, HeadPoseEstimator().estimate(face))
+    assert result.confidence == 0
+
+
 def test_eyelook_blendshapes_and_subpixel_pupil_refinement() -> None:
     import cv2
 
@@ -259,4 +289,7 @@ def test_mobileone_hybrid_backend_and_bin_decoding() -> None:
         assert gf.feature_vector.shape == (len(HYBRID_NN_FEATURE_NAMES),)
         assert np.all(np.isfinite(gf.feature_vector))
         assert gf.details["nn_ms"] > 0.0
+        no_crop = backend.estimate(face, hp, er)
+        assert not no_crop.is_valid
+        assert no_crop.details["nn_ms"] == 0.0
         backend.close()

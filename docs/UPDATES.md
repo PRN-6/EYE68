@@ -7,6 +7,39 @@ A chronological, module-level tracker so contributors can quickly see **what was
 
 ---
 
+## Unreleased — `feat/three-finger-pinch-and-two-hand-control` (2026-12-20)
+
+### Added / Changed (Session Dashboard, Free Gaze & Safe Click Defaults)
+
+| Path | What Changed | Why / Notes |
+| --- | --- | --- |
+| `ui/dashboard.py`, `ui/preview.py`, `docs/images/dashboard-session.png` | Redesigned session dashboard with camera preview, movement-mode selector (`Free gaze`, `Fixation`, `Open hand`, `Blink`), calibration/drift/test controls, and `"Use two hands to start and stop"` / `"Allow gesture clicks in Windows"` checkboxes. | Cleaner everyday layout matching the updated user guide and README screenshot. |
+| `config/settings.py`, `desktop/tray.py`, `interaction/click_executor.py` | Defaulted `InteractionSettings.enable_click_actions = False` for new configs, renamed tray toggle to `Grid Snap`, validated `AppSettings.load()` root dict type, and checked Win32 `SendInput` return values with best-effort left-button release fallback. | Safer first-run defaults and resilient click dispatch. |
+| `filters/one_euro.py`, `overlay/virtual_cursor.py`, `tracking/`, `calibration/`, `main.py`, `benchmark.py` | Added Free gaze adaptive smoothing & velocity carryover, isolated continuously moving accuracy-test filter, `Correct drift` safety retention, and seeded `--no-camera` motion benchmark. | Improves free-pointing feel and separates test evaluation from pinning/grid modes. |
+| `tests/test_session_and_motion.py`, `tests/test_tracking_math.py` | Added `8` session/motion tests and expanded tracking-math tests to `8` (`9` modules / **`75 passed`**). | Verifies free-gaze motion, safe defaults, and accuracy-test isolation. |
+
+### Commits `bd8afd5` & `0405da9` — 3-Finger Pinch Cycle, 2-Hand Start/Stop & Strict Click Checks
+
+| Path | What Changed | Why / Notes |
+| --- | --- | --- |
+| `config/settings.py` | Added `InteractionSettings.two_hand_start_enabled = True`, `two_hand_start_hold_frames = 4`. | Enables hands-free start/stop standby by default (disable in Settings to release camera when idle). |
+| `interaction/gesture_controller.py` | Extracted `is_open_hand_pose()`; added `_is_finger_closed()`, `_is_thumb_closed()`, and `TwoHandStartDetector(hold_frames, min_hold_sec)`; mapped **3-finger pinch (`thumb + index + middle`) → `PINCH_CYCLE`** (latched until both fingers release) and **thumb + index pinch ONLY → `SINGLE_CLICK`** (`middle_pinch_ratio >= max(open_ratio, close_ratio + 0.14)`, `4`-frame confirmation hold so staggered 3-finger pinches cancel click buildup), plus strict closed-thumb / curled-finger checks on 1- and 2-finger pose clicks. | Eliminates accidental clicks when pinching 3 fingers or holding an "L" / half-open hand shape (`550 ms` mutual release guards). |
+| `tracking/hand_tracker.py` | Set `num_hands=2` on MediaPipe `HandLandmarker`; added `hand_count` and `open_hand_count` on `HandSnapshot`; added `set_standby_only(bool)` (`stride=3` idle standby throttle, ~10 Hz on 30 FPS camera). | Supports 2-hand start standby and 2-open-hand stop detection on the single shared camera stream. |
+| `main.py`, `overlay/discovery_overlay.py` | Added `STANDBY (2 HANDS)` / `STANDBY (1/2 HANDS)` startup loop, seamless camera handoff into `start_tracking()`, `_two_hand_stopper` (`hold_frames=5`, `min_hold_sec=0.55 s`, release-latched, `2.0 s` cooldown), `rearm_standby=False` on **Emergency Stop (`Ctrl+Alt+Shift+E`)** / errors, and updated hints (`3-finger pinch to cycle`, `Pinch thumb+index+middle to cycle`). | Hands-free toggle without webcam flicker or instant bounce; Emergency Stop releases camera immediately. |
+| `tests/test_interaction.py` | Added early-release and staggered 3-finger pinch tests, strict thumb/finger rejection tests, 2-hand start & 2-open-hand stop tests (`13` tests in `test_interaction.py`). | All `75` tests pass (`pytest -q`). |
+
+### Commit `cfda772` (PR #4 `5be360a`) — Desktop Icon Discovery & Foreground Re-scan
+
+| Path | What Changed | Why / Notes |
+| --- | --- | --- |
+| `interaction/element_detector.py` | Added `_find_desktop_listview_hwnd()` (`Progman`/`WorkerW` → `SHELLDLL_DefView` → `SysListView32`), skipped bare desktop containers & `#32769` in `FindAllBuildCache`, added `win32gui.GetAncestor(hwnd, GA_ROOT)` fast path (64-hop fallback), exempted compact named icon tiles (`w ≤ 160`, `h ≤ 140`) in `_dedupe_and_sort()`. | Fixes missed Windows Desktop icons and truncated parent walks inside deep Chromium/Electron apps. |
+| `main.py` | Added `_current_external_fg_hwnd()` / `_last_scan_fg_hwnd` re-scan trigger on external window changes (when not element-locked) plus 1-shot `0.65 s` empty retry in Grid Mode. | Automatically re-scans the same cell after minimizing or switching windows. |
+| `tests/test_interaction.py` | Added `test_element_dedupe_keeps_compact_desktop_icon_tiles_without_patterns`. | Confirms desktop icon tiles survive pattern-less filtering while wide/tall static Chromium bullet rows drop. |
+
+*(PR #1 `docs/readme-screenshots`, PR #2 `fix/strict-one-finger-click`, and PR #4 `fix/desktop-element-discovery` are merged into this branch via `0405da9`.)*
+
+---
+
 ## Release `v0.1.0` — Pre-release (2026-12-19, tag `v0.1.0` @ `489d336`)
 
 ### Release Prep, Packaging Fixes & GitHub Pages (`fcc65b4`–`489d336`)

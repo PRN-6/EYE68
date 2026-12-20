@@ -6,14 +6,14 @@ import logging
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 import numpy as np
 
 from calibration.calibrator import CalibrationProfile
 from camera.capture import CameraCapture, CameraState
-from config.settings import AppSettings, ScreenInfo
+from config.settings import AppSettings, FilterSettings, ScreenInfo
 from filters.one_euro import GazeStabilizer, StabilizedGaze
 from tracking.eye_tracker import BinocularEyeResult, EyeTracker
 from tracking.face_tracker import FaceDetection, FaceTracker
@@ -62,9 +62,16 @@ class TrackingPipeline:
         self._camera = CameraCapture(settings.camera, on_state_change=self._handle_camera_state)
         self._head_pose = HeadPoseEstimator()
         self._eye_tracker = EyeTracker(settings.tracking)
-        self._gaze_backend: GazeBackend = create_gaze_backend(req_backend, settings.tracking)
+        try:
+            self._gaze_backend: GazeBackend = create_gaze_backend(req_backend, settings.tracking)
+        except Exception:
+            if backend_name is not None or req_backend == "auto":
+                raise
+            logger.warning("Unavailable saved gaze engine %s, switching to auto", req_backend)
+            settings.tracking.gaze_backend = "auto"
+            self._gaze_backend = create_gaze_backend("auto", settings.tracking)
         self.backend_name = self._gaze_backend.name
-        self._stabilizer = GazeStabilizer(settings.filter, screen)
+        self._stabilizer = GazeStabilizer(self._effective_filter(), screen)
 
         self._lock = threading.Lock()
         self._profile: CalibrationProfile | None = None
@@ -80,15 +87,18 @@ class TrackingPipeline:
 
     def set_backend(self, requested_name: str) -> str:
         """Swap gaze backend safely (restarts worker briefly if currently running)."""
+        new_backend = create_gaze_backend(requested_name, self.settings.tracking)
         was_running = self.is_running
         if was_running:
             self.stop()
         old = self._gaze_backend
-        new_backend = create_gaze_backend(requested_name, self.settings.tracking)
         old.close()
         self._gaze_backend = new_backend
         self.backend_name = new_backend.name
-        self._stabilizer.reset()
+        if self.profile is not None and not self.matches_profile(self.profile):
+            self.set_profile(None)
+        else:
+            self._stabilizer.reset()
         if was_running:
             self.start()
         return self.backend_name
@@ -156,21 +166,51 @@ class TrackingPipeline:
         with self._lock:
             return self._profile
 
+    def matches_profile(self, profile: CalibrationProfile) -> bool:
+        return (profile.backend_name == self.backend_name
+                and profile.model.feature_names == self.backend.feature_names)
+
     def set_profile(self, profile: CalibrationProfile | None) -> None:
+        if profile is not None:
+            if not self.matches_profile(profile):
+                raise ValueError("Profile uses a different gaze engine or feature set. Switch engines or recalibrate.")
+            model = profile.model
+            if (not profile.model_comparison or model.raw_mean.shape != (len(model.feature_names),)
+                    or model.poly_degree not in (1, 2) or np.any(model.raw_scale <= 0)
+                    or np.any(model.design_scale <= 0)
+                    or not np.isfinite(model.predict_norm_batch(model.raw_mean)).all()):
+                raise ValueError("This calibration profile is incomplete. Please recalibrate.")
         with self._lock:
             self._profile = profile
-        self._stabilizer.reset()
+            self._latest_snapshot = None
+            self._stabilizer.reset()
+
+    def _effective_filter(self) -> FilterSettings:
+        # A disabled hand detector must never leave gaze permanently gated.
+        f = replace(self.settings.filter)
+        if not self.settings.interaction.enable_hand_gestures:
+            f.open_hand_move_enabled = False
+        if f.blink_to_move_enabled:
+            f.freeze_on_blink = True
+        return f
 
     def set_screen(self, screen: ScreenInfo) -> None:
         with self._lock:
             self.screen = screen
-            self._stabilizer.update_settings(self.settings.filter, screen)
+            self._latest_snapshot = None
+            self._stabilizer.update_settings(self._effective_filter(), screen)
+            self._stabilizer.reset()
 
     def apply_filter_settings(self) -> None:
         with self._lock:
-            self._stabilizer.update_settings(self.settings.filter, self.screen)
+            prev, new = self._stabilizer.settings, self._effective_filter()
+            self._stabilizer.update_settings(new, self.screen)
+            if any(getattr(prev, k) != getattr(new, k) for k in
+                   ("open_hand_move_enabled", "blink_to_move_enabled", "fixation_lock_enabled")):
+                self._stabilizer.reset()
+                self._latest_snapshot = None
 
-    def switch_camera(self, device_index: int) -> None:
+    def switch_camera(self, device_index: int | None) -> None:
         self._camera.switch_camera(device_index)
 
     def _handle_camera_state(self, state: CameraState, message: str) -> None:
@@ -263,7 +303,7 @@ class TrackingPipeline:
                             self._latest_snapshot = TrackingSnapshot(
                                 frame_id=prev.frame_id,
                                 timestamp_sec=now,
-                                frame_bgr=prev.frame_bgr,
+                                frame_bgr=None,
                                 face=None,
                                 head_pose=None,
                                 eyes=None,
@@ -319,6 +359,8 @@ class TrackingPipeline:
 
                 now_done = time.perf_counter()
                 with self._lock:
+                    if profile is not self._profile or screen != self.screen:
+                        continue
                     if features is not None and features.is_valid and raw_px is not None:
                         stab = self._stabilizer.update(
                             raw_x=raw_px[0],
@@ -353,7 +395,7 @@ class TrackingPipeline:
 
                     self._latest_snapshot = TrackingSnapshot(
                         frame_id=frame.frame_id,
-                        timestamp_sec=now_done,
+                        timestamp_sec=frame.timestamp,
                         frame_bgr=frame.image_bgr,
                         face=face,
                         head_pose=head_pose,

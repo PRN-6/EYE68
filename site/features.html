@@ -45,11 +45,19 @@
         <span class="band-num">§ 01 — GESTURES</span>
         <h2>Pose-based <em>control.</em></h2>
         <p>
-          Runs on a parallel MediaPipe <code>HandLandmarker</code> worker (<code>num_hands=1</code>). Clicks are
-          latched once per hold—no downward flick detection, no double-tap timing window, no accidental repeats.
+          Runs on a parallel MediaPipe <code>HandLandmarker</code> worker (<code>num_hands=2</code>). Standby waits for
+          two hands at ~10 Hz; clicks latch once per pinch or hold with separate <code>550 ms</code> release guards.
         </p>
       </aside>
       <div class="gesture-list">
+        <div class="gesture-row">
+          <pre class="hand-ascii">| | | | |
+\|_|_|_|/
+(x2)
+ |_____|</pre>
+          <div class="gesture-name">Two Hands<small>STANDBY: 4F · STOP: 2 OPEN</small></div>
+          <div class="gesture-desc"><strong>2 hands</strong> in standby start tracking without reopening the webcam. <strong>2 open hands</strong> (5 frames, ≥ 0.55 s) return to standby with release-latched bounce protection.</div>
+        </div>
         <div class="gesture-row">
           <pre class="hand-ascii"> | | | |
 \|_|_|_|/
@@ -67,12 +75,20 @@
           <div class="gesture-desc">Parks the virtual cursor at the rolling median position with zero micro-shake while keeping the cell’s numbered controls ready.</div>
         </div>
         <div class="gesture-row">
+          <pre class="hand-ascii">  | __
+  |(o )
+   ||
+  |__|</pre>
+          <div class="gesture-name">3-Finger Pinch<small>THUMB + INDEX + MIDDLE<br />RATIO ≤ 0.37</small></div>
+          <div class="gesture-desc">Advances <strong>strictly one</strong> numbered element per deliberate pinch (+ 550 ms release guard). Latches until <strong>both</strong> fingers separate past <code>0.45</code> so lifting middle early never clicks.</div>
+        </div>
+        <div class="gesture-row">
           <pre class="hand-ascii">   __
   (o )
    ||
   |__|</pre>
-          <div class="gesture-name">Pinch<small>THUMB + INDEX<br />RATIO ≤ 0.37</small></div>
-          <div class="gesture-desc">Advances <strong>strictly one</strong> numbered element per deliberate pinch (+ 550 ms click guard). Continuous holds never auto-cycle.</div>
+          <div class="gesture-name">Index Pinch<small>THUMB + INDEX ONLY<br />MIDDLE ≥ 0.51 · 4F</small></div>
+          <div class="gesture-desc">Dispatches <strong>strictly one</strong> opt-in OS left click per deliberate pinch. A 4-frame hold cancels buildup if the middle finger arrives for a 3-finger pinch (+ 550 ms release guard and fist protection).</div>
         </div>
         <div class="gesture-row">
           <pre class="hand-ascii">   ||
@@ -80,7 +96,7 @@
   |#####|
   \_____/</pre>
           <div class="gesture-name">One Finger<small>INDEX ONLY · HOLD 5F</small></div>
-          <div class="gesture-desc">Dispatches one opt-in OS left click on the active element, then latches until hand returns neutral for 3 frames.</div>
+          <div class="gesture-desc">Still active alongside index pinch: requires thumb, middle, ring, and pinky ALL closed. Dispatches one opt-in OS left click, then latches until hand returns neutral for 3 frames.</div>
         </div>
         <div class="gesture-row">
           <pre class="hand-ascii">  || ||
@@ -88,7 +104,7 @@
   |#####|
   \_____/</pre>
           <div class="gesture-name">Two Fingers<small>INDEX + MIDDLE · HOLD 5F</small></div>
-          <div class="gesture-desc">Dispatches one opt-in double-click. Passing briefly through one finger while raising two resets the single-click counter immediately.</div>
+          <div class="gesture-desc">Requires thumb, ring, and pinky ALL closed. Dispatches one opt-in double-click; passing briefly through one finger resets the single-click counter immediately.</div>
         </div>
       </div>
     </section>
@@ -104,13 +120,13 @@
           <div><strong>Hybrid gaze estimation (<code>tracking/gaze_estimator.py</code>)</strong> — Runs <em>MobileOne-S0 Gaze360 ONNX</em> (<code>mobileone_hybrid_v1</code>, 19 features on CPUExecutionProvider) alongside MediaPipe <code>FaceLandmarker</code> (478 landmarks, <code>eyeLook*</code> blendshapes, 4×4 pose matrix) and bounded Timm &amp; Barth sub-pixel pupil refinement. Falls back automatically to <code>iris_landmark_v1</code> (15 features).</div>
         </li>
         <li>
-          <div><strong>Zero-shake Jump-and-Park (<code>filters/one_euro.py</code>)</strong> — Computes the confidence-adaptive 2D One Euro Filter strictly once per frame for accurate <code>dt</code> and velocity, paired with a 7-frame rolling-median lock, ring/element anchor holding, blink freezing, outlier confirmation, and tracking-loss fade. Non-grid mode adds a <code>24 px</code> dead-zone and <code>140 ms</code> glide.</div>
+          <div><strong>Cursor movement</strong> — Free gaze follows small corrections with adaptive smoothing. The cursor carries its velocity into new targets and pauses during blinks. Choose Fixation to hold a point, Open hand to steer on demand, or Blink to move after reopening your eyes.</div>
         </li>
         <li>
           <div><strong>Invisible-by-default 4×4 Grid Snap (<code>overlay/grid_overlay.py</code>)</strong> — Defaults to <code>enabled=True</code>, <code>show_grid_overlay=False</code>, <code>show_circle=False</code>. Supports <code>3×3</code>, <code>4×4</code>, and <code>5×5</code> layouts, fuses calibration-target feature similarity with <code>cv_mean_px</code>-scaled circle overlap, enforces a <code>14%</code> switch margin + <code>220 ms</code> dwell, and glides over <code>420 ms</code> (smoothstep).</div>
         </li>
         <li>
-          <div><strong>Batched UI Automation discovery (<code>interaction/element_detector.py</code>)</strong> — Issues a single cross-process <code>FindAllBuildCache(TreeScope_Descendants)</code> per top-level window (up to 3 under the active cell). Enforces strict center-in-cell ownership, prunes patternless Chromium bullet wrappers, caps dense cells at <code>80</code> items, and places collision-free 1-/2-/3-digit badges in reading order.</div>
+          <div><strong>Batched UI Automation discovery (<code>interaction/element_detector.py</code>)</strong> — Uses <code>GetAncestor(GA_ROOT)</code> (64-hop fallback) for deep Chromium/Electron apps, resolves Windows Desktop icons via <code>SysListView32</code> (<code>Progman</code>/<code>WorkerW</code>), issues a single cross-process <code>FindAllBuildCache(TreeScope_Descendants)</code> per top-level window (up to 3), re-scans on external foreground window changes (+ one <code>0.65 s</code> empty retry), enforces strict center-in-cell ownership, retains compact named icon tiles, caps dense cells at <code>80</code> items, and places collision-free 1-/2-/3-digit badges in reading order.</div>
         </li>
         <li>
           <div><strong>Native Windows shell (<code>desktop/</code>)</strong> — Single-instance mutex/IPC guard, system tray toggles (Grid Snap, Show Grid Overlay, Show Circle, Click Actions), global emergency stop hotkey (<code>Ctrl+Alt+Shift+E</code>), per-user HKCU auto-start (off by default), multi-monitor DPI scaling, and non-admin storage in <code>%LOCALAPPDATA%\EYE68</code>.</div>

@@ -282,7 +282,7 @@ class CameraCapture:
             self._thread = None
         self._set_state(CameraState.STOPPED, "Stopped")
 
-    def switch_camera(self, device_index: int) -> None:
+    def switch_camera(self, device_index: int | None) -> None:
         was_running = self.is_running
         self.stop()
         self.settings.device_index = device_index

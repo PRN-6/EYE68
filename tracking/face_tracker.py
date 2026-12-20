@@ -113,6 +113,8 @@ class FaceTracker:
 
         lms = result.face_landmarks[0]
         arr_norm = np.array([[p.x, p.y, p.z] for p in lms], dtype=np.float32)
+        if len(arr_norm) < 468 or not np.isfinite(arr_norm).all():
+            return None
         arr_px = arr_norm.copy()
         arr_px[:, 0] *= float(w)
         arr_px[:, 1] *= float(h)

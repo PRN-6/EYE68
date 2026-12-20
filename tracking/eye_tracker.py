@@ -165,32 +165,28 @@ def _refine_iris_center_subpixel(
     # Search integer offsets in [-3, 3] around MediaPipe's landmark center.
     local_cx = float(iris_center[0] - x1)
     local_cy = float(iris_center[1] - y1)
+    # Score the complete search grid in one batch. Only vote for edges near
+    # the expected iris/pupil, not remote lashes, eyeglass frames or eyebrows.
     cand_offsets = np.arange(-3, 4, dtype=np.float32)
-    scores = np.zeros((7, 7), dtype=np.float32)
-    img_min = float(roi_gray.min())
-    img_span = max(float(roi_gray.max()) - img_min, 1.0)
-
-    for iy, dy in enumerate(cand_offsets):
-        cy_c = local_cy + dy
-        ciy = int(round(cy_c))
-        if not (0 <= ciy < roi_gray.shape[0]):
-            continue
-        for ix, dx in enumerate(cand_offsets):
-            cx_c = local_cx + dx
-            cix = int(round(cx_c))
-            if not (0 <= cix < roi_gray.shape[1]):
-                continue
-            rx = px_f - cx_c
-            ry = py_f - cy_c
-            rn = np.hypot(rx, ry) + 1e-4
-            dots = (rx / rn) * gxn + (ry / rn) * gyn
-            # Squared positive dot products weighted by darkness at candidate center.
-            dark_w = 1.0 - ((float(roi_gray[ciy, cix]) - img_min) / img_span)
-            scores[iy, ix] = float(np.mean(np.maximum(dots, 0.0) ** 2)) * (0.35 + 0.65 * dark_w)
-
+    rx = px_f[None, None, :] - (local_cx + cand_offsets[None, :, None])
+    ry = py_f[None, None, :] - (local_cy + cand_offsets[:, None, None])
+    r2 = rx * rx + ry * ry
+    radial = (r2 >= (0.13 * iris_diam) ** 2) & (r2 <= (0.68 * iris_diam) ** 2)
+    dots = np.maximum(rx * gxn + ry * gyn, 0.0)
+    votes = radial * dots ** 2 / np.maximum(r2, 1e-4)
+    scores = votes.mean(axis=2)
     bi, bj = np.unravel_index(int(np.argmax(scores)), scores.shape)
     peak = float(scores[bi, bj])
-    if peak < 0.08:
+    if peak < 0.12 or bi in (0, 6) or bj in (0, 6):
+        return iris_center
+
+    # Require support on opposite sides. A single eyelid edge can otherwise
+    # give a strong peak even when the image contains no usable pupil.
+    supported = votes[bi, bj] > 0.60
+    dx, dy = rx[0, bj, supported], ry[bi, 0, supported]
+    radius = iris_diam * 0.12
+    if min(np.count_nonzero(side) for side in
+           (dx < -radius, dx > radius, dy < -radius, dy > radius)) < 2:
         return iris_center
 
     # Parabolic sub-pixel interpolation around the best integer offset.
@@ -243,7 +239,7 @@ def _compute_eye_metrics(
 
     # Vertical aperture / EAR across 3 vertical eyelid pairs.
     vert_dists = [
-        float(np.linalg.norm(lms_px[u, :2] - lms_px[l, :2]))
+        abs(float(np.dot(lms_px[l, :2] - lms_px[u, :2], e_y)))
         for u, l in spec["vert_pairs"]
     ]
     eye_height = float(np.mean(vert_dists))
@@ -326,7 +322,8 @@ def _compute_eye_metrics(
     bad_iris_range = abs(u_iris) > 0.58 or abs(v_corner) > 0.48
     bad_circularity = iris_circularity < 0.42
     bad_center = center_disagreement > 0.35
-    is_occluded = bool(bad_size or bad_iris_ratio or bad_iris_range or bad_circularity or bad_center)
+    outside = not (0 <= iris_center[0] < face.frame_width and 0 <= iris_center[1] < face.frame_height)
+    is_occluded = bool(outside or bad_size or bad_iris_ratio or bad_iris_range or bad_circularity or bad_center)
 
     # Smooth confidence score in [0, 1].
     open_ear = _clamp01((ear - settings.blink_close_ear) / max(0.08, 0.30 - settings.blink_close_ear))
@@ -390,7 +387,8 @@ class EyeTracker:
         self._recovery_until_ts = 0.0
 
     def update(self, face: FaceDetection, head_pose: HeadPose) -> BinocularEyeResult | None:
-        if not face.has_iris_landmarks:
+        if (not face.has_iris_landmarks or not np.isfinite(face.landmarks_px).all()
+                or not all(math.isfinite(v) for v in face.blendshapes.values())):
             return None
 
         inv_rot_mp: np.ndarray | None = None
@@ -404,21 +402,20 @@ class EyeTracker:
         self._right_blinking = right.is_blinking
 
         # Trigger recovery cooldown when either eye blinks to reject eyelid-lift iris snap.
-        both_blinking = left.is_blinking and right.is_blinking
         one_blinking = left.is_blinking or right.is_blinking
         ts = float(face.timestamp_sec)
-        if both_blinking or (one_blinking and min(left.confidence, right.confidence) < 0.08):
+        if one_blinking:
             self._recovery_until_ts = ts + (max(0.0, float(self.settings.blink_recovery_ms)) / 1000.0)
         in_recovery = ts < self._recovery_until_ts
-        is_blinking = both_blinking or in_recovery
+        is_blinking = one_blinking or in_recovery
 
         # Foreshortening weight: when head turns toward one side, the wider/front-facing eye is cleaner.
         max_w = max(left.eye_width_px, right.eye_width_px, 1e-4)
         left_geo_w = (left.eye_width_px / max_w) ** 2
         right_geo_w = (right.eye_width_px / max_w) ** 2
 
-        wl = left.confidence * left_geo_w
-        wr = right.confidence * right_geo_w
+        wl = 0.0 if left.is_occluded or left.is_blinking else left.confidence * left_geo_w
+        wr = 0.0 if right.is_occluded or right.is_blinking else right.confidence * right_geo_w
         w_sum = wl + wr
 
         if w_sum > 1e-6:
@@ -461,6 +458,13 @@ class EyeTracker:
         # Slight penalty when one eye is unusable so downstream stabilizer increases smoothing.
         if (left.is_occluded != right.is_occluded) and not is_blinking:
             base_conf *= 0.78
+
+        elif wl > 0 and wr > 0:
+            # Allow normal convergence and eye asymmetry. Gross disagreement
+            # indicates a slipped landmark even if both iris shapes look round.
+            disagreement = max(abs(left.u_iris - right.u_iris) / 0.20,
+                               abs(left.v_corner - right.v_corner) / 0.12)
+            base_conf *= _clamp01(2.0 - disagreement)
 
         confidence = 0.0 if (is_blinking or is_occluded) else _clamp01(base_conf * pose_factor)
 

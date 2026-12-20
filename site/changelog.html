@@ -42,6 +42,40 @@
     <section style="padding:40px 0 24px;" class="reveal">
       <article class="log-entry">
         <div class="log-meta">
+          <span class="log-tag">WIP</span>
+          <div>2026-12-20<br />Unpublished</div>
+        </div>
+        <div class="log-body">
+          <h3>Session Dashboard, Free Gaze &amp; 3-Finger Pinch Cycling</h3>
+          <ul>
+            <li>Redesigned session dashboard (<code>ui/preview.py</code>, <code>ui/dashboard.py</code>) with <strong>Free gaze</strong>, <strong>Fixation</strong>, <strong>Open hand</strong>, and <strong>Blink</strong> modes, velocity carryover, isolated accuracy-test filtering, safe drift retention, and <code>--no-camera</code> motion benchmark.</li>
+            <li>Defaulted <code>enable_click_actions = False</code> for new configs with checked <code>SendInput</code> dispatch and left-button release fallback.</li>
+            <li>Upgraded MediaPipe <code>HandLandmarker</code> to <code>num_hands=2</code> with ~10 Hz idle standby (<code>two_hand_start_enabled=True</code>): show <strong>2 hands</strong> to start without reopening the webcam, hold <strong>2 open hands</strong> (5 frames, ≥ 0.55 s, release-latched) to return to standby.</li>
+            <li>Updated pinch gestures: <strong>3-finger pinch (thumb + index + middle)</strong> cycles one element per pinch (latched until both fingers open); <strong>thumb + index pinch ONLY</strong> (middle ≥ <code>0.51</code>, 4-frame hold) dispatches one single click per pinch so staggered 3-finger pinches cancel click buildup. Strict closed-thumb / curled-finger checks guard 1- and 2-finger pose clicks with separate <code>550 ms</code> release guards.</li>
+            <li><strong>Emergency Stop (<code>Ctrl+Alt+Shift+E</code>)</strong> hard-stops and releases the camera without re-arming standby.</li>
+            <li>Expanded test suite to <strong>75/75 passing</strong> across 9 modules (<code>13</code> interaction tests, <code>8</code> session/motion tests, <code>8</code> tracking-math tests).</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="log-entry">
+        <div class="log-meta">
+          <span class="log-tag muted-tag">cfda772</span>
+          <div>2026-12-20</div>
+        </div>
+        <div class="log-body">
+          <h3>Desktop Icon Discovery &amp; Foreground Re-scan</h3>
+          <ul>
+            <li>Resolved Windows Desktop icons via <code>_find_desktop_listview_hwnd()</code> (<code>Progman</code> / <code>WorkerW</code> → <code>SHELLDLL_DefView</code> → <code>SysListView32</code>), skipping bare desktop containers and <code>#32769</code> in <code>FindAllBuildCache</code>.</li>
+            <li>Replaced the 18-hop UIA parent cap with <code>win32gui.GetAncestor(hwnd, GA_ROOT)</code> (64-hop fallback) for deep Chromium/Electron apps.</li>
+            <li>Exempted compact named icon tiles (<code>≤ 160×140 px</code>) from the pattern-less <code>ListItem</code> height filter.</li>
+            <li>Tracked external foreground HWND changes to re-scan the active cell after minimizing/switching windows, plus a single <code>0.65 s</code> empty retry.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="log-entry">
+        <div class="log-meta">
           <span class="log-tag">v0.1.0</span>
           <div>2026-12-19<br />Pre-release</div>
         </div>

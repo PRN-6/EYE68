@@ -68,7 +68,7 @@ def _send_mouse_input(dx: int, dy: int, flags: int) -> bool:
 class ClickExecutor:
     """Dispatches single or double left clicks via Win32 SendInput when explicitly enabled."""
 
-    def __init__(self, enabled: bool = True, dry_run: bool = False) -> None:
+    def __init__(self, enabled: bool = False, dry_run: bool = False) -> None:
         self.enabled = bool(enabled)
         self.dry_run = bool(dry_run)
         self.history: list[tuple[str, float, float]] = []
@@ -87,16 +87,19 @@ class ClickExecutor:
         try:
             ax, ay = _to_virtual_desk_abs(phys_x, phys_y)
             move_flags = _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK
-            _send_mouse_input(ax, ay, move_flags)
+            if not _send_mouse_input(ax, ay, move_flags):
+                return False
             time.sleep(0.012)
-            _send_mouse_input(ax, ay, _MOUSEEVENTF_LEFTDOWN | move_flags)
-            time.sleep(0.018)
-            _send_mouse_input(ax, ay, _MOUSEEVENTF_LEFTUP | move_flags)
-            if double:
-                time.sleep(0.055)
-                _send_mouse_input(ax, ay, _MOUSEEVENTF_LEFTDOWN | move_flags)
+            for i in range(2 if double else 1):
+                if i:
+                    time.sleep(0.055)
+                if not _send_mouse_input(ax, ay, _MOUSEEVENTF_LEFTDOWN | move_flags):
+                    return False
                 time.sleep(0.018)
-                _send_mouse_input(ax, ay, _MOUSEEVENTF_LEFTUP | move_flags)
+                if not _send_mouse_input(ax, ay, _MOUSEEVENTF_LEFTUP | move_flags):
+                    # Best effort release if Windows rejected the combined event.
+                    _send_mouse_input(0, 0, _MOUSEEVENTF_LEFTUP)
+                    return False
             logger.info("Dispatched %s at physical (%.0f, %.0f)", action, phys_x, phys_y)
             return True
         except Exception:

@@ -12,7 +12,12 @@ import numpy as np
 
 from camera.capture import CameraCapture
 from config.settings import InteractionSettings
-from interaction.gesture_controller import GestureEvent, GestureEventType, GestureRecognizer
+from interaction.gesture_controller import (
+    GestureEvent,
+    GestureEventType,
+    GestureRecognizer,
+    is_open_hand_pose,
+)
 from tracking.face_tracker import _ensure_mediapipe_drawing_stub
 
 _ensure_mediapipe_drawing_stub()
@@ -41,6 +46,8 @@ class HandSnapshot:
     gesture_state: str
     timestamp_sec: float
     move_cursor_active: bool = False
+    hand_count: int = 0
+    open_hand_count: int = 0
 
 
 class HandTrackerWorker:
@@ -56,6 +63,17 @@ class HandTrackerWorker:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._error_message: str = ""
+        self._standby_only: bool = False
+
+    def set_standby_only(self, standby: bool) -> None:
+        """Toggle lightweight 2-hand standby detection without firing gesture events."""
+        with self._lock:
+            changed = self._standby_only != bool(standby)
+            self._standby_only = bool(standby)
+            if changed:
+                self._recognizer.reset()
+                self._pending_events.clear()
+                self._latest_snapshot = None
 
     @property
     def last_error(self) -> str:
@@ -83,6 +101,9 @@ class HandTrackerWorker:
         if self._thread is not None:
             self._thread.join(timeout=timeout)
             self._thread = None
+        with self._lock:
+            self._pending_events.clear()
+            self._latest_snapshot = None
 
     def get_latest_snapshot(self) -> HandSnapshot | None:
         with self._lock:
@@ -111,7 +132,7 @@ class HandTrackerWorker:
             options = vision.HandLandmarkerOptions(
                 base_options=mp_python.BaseOptions(model_asset_path=str(model_path)),
                 running_mode=vision.RunningMode.VIDEO,
-                num_hands=1,
+                num_hands=2,
                 min_hand_detection_confidence=float(self.settings.min_hand_detection_confidence),
                 min_hand_presence_confidence=float(self.settings.min_hand_detection_confidence),
                 min_tracking_confidence=float(self.settings.min_hand_tracking_confidence),
@@ -130,7 +151,13 @@ class HandTrackerWorker:
 
         try:
             while not self._stop_event.is_set():
-                if not self.settings.enable_hand_gestures:
+                with self._lock:
+                    standby_only = self._standby_only
+                if standby_only:
+                    if not self.settings.two_hand_start_enabled:
+                        self._stop_event.wait(0.15)
+                        continue
+                elif not self.settings.enable_hand_gestures:
                     self._stop_event.wait(0.15)
                     continue
 
@@ -139,10 +166,11 @@ class HandTrackerWorker:
                     continue
                 last_frame_id = frame.frame_id
 
-                # Throttle to ~15 Hz when no hand is visible to cut idle CPU usage cleanly.
-                if not had_hand:
-                    idle_skip = (idle_skip + 1) % 2
-                    if idle_skip == 1:
+                # Throttle when idle to cut CPU usage (~10 Hz in standby, ~15 Hz while tracking).
+                if standby_only or not had_hand:
+                    stride = 3 if (standby_only and not had_hand) else 2
+                    idle_skip = (idle_skip + 1) % stride
+                    if idle_skip != 0:
                         continue
 
                 h, w = frame.image_bgr.shape[:2]
@@ -163,10 +191,17 @@ class HandTrackerWorker:
                 res = landmarker.detect_for_video(mp_img, ts_ms)
                 now = time.perf_counter()
 
-                if res.hand_landmarks:
+                hand_count = len(res.hand_landmarks) if res.hand_landmarks else 0
+                open_hand_count = 0
+                if hand_count > 0:
                     had_hand = True
-                    lms = res.hand_landmarks[0]
-                    arr_norm = np.array([[p.x, p.y, p.z] for p in lms], dtype=np.float32)
+                    open_ratio_thresh = float(self.settings.pinch_open_ratio)
+                    for idx_h, h_lms in enumerate(res.hand_landmarks):
+                        h_arr = np.array([[p.x, p.y, p.z] for p in h_lms], dtype=np.float32)
+                        if is_open_hand_pose(h_arr, open_ratio_thresh):
+                            open_hand_count += 1
+                        if idx_h == 0:
+                            arr_norm = h_arr
                     arr_px = arr_norm.copy()
                     arr_px[:, 0] *= float(w)
                     arr_px[:, 1] *= float(h)
@@ -176,17 +211,42 @@ class HandTrackerWorker:
                     arr_px = None
 
                 with self._lock:
-                    event = self._recognizer.update(arr_norm, now)
-                    if event.event_type != GestureEventType.NONE:
-                        self._pending_events.append(event)
-                    self._latest_snapshot = HandSnapshot(
-                        landmarks_norm=arr_norm,
-                        landmarks_px=arr_px,
-                        pinch_ratio=self._recognizer.last_pinch_ratio,
-                        gesture_state=event.debug_state,
-                        timestamp_sec=now,
-                        move_cursor_active=event.move_cursor_active,
-                    )
+                    if self._standby_only:
+                        if hand_count >= 2:
+                            state_label = "2 HANDS → START TRACKING"
+                        elif hand_count == 1:
+                            state_label = "1 hand visible (show 2 to start)"
+                        else:
+                            state_label = "Standby (show 2 hands to start)"
+                        self._latest_snapshot = HandSnapshot(
+                            landmarks_norm=arr_norm,
+                            landmarks_px=arr_px,
+                            pinch_ratio=1.0,
+                            gesture_state=state_label,
+                            timestamp_sec=now,
+                            move_cursor_active=False,
+                            hand_count=hand_count,
+                            open_hand_count=open_hand_count,
+                        )
+                    else:
+                        event = self._recognizer.update(arr_norm, now)
+                        if event.event_type != GestureEventType.NONE:
+                            self._pending_events.append(event)
+                        g_state = (
+                            "2 OPEN HANDS → STOP TRACKING"
+                            if open_hand_count >= 2
+                            else event.debug_state
+                        )
+                        self._latest_snapshot = HandSnapshot(
+                            landmarks_norm=arr_norm,
+                            landmarks_px=arr_px,
+                            pinch_ratio=self._recognizer.last_pinch_ratio,
+                            gesture_state=g_state,
+                            timestamp_sec=now,
+                            move_cursor_active=event.move_cursor_active,
+                            hand_count=hand_count,
+                            open_hand_count=open_hand_count,
+                        )
         except Exception as exc:
             logger.exception("Unhandled error in HandTrackerWorker")
             with self._lock:
