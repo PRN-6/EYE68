@@ -624,11 +624,13 @@ class DashboardWindow(QMainWindow):
         self.spn_max_elements.setRange(10, 120)
         self.spn_max_elements.setSingleStep(5)
         self.spn_max_elements.setValue(int(self.settings.interaction.max_detected_elements))
-        self.chk_hand_gestures = QCheckBox("Enable hand gestures (pinch=cycle, 1-finger=click, 2-finger=double)")
+        self.chk_hand_gestures = QCheckBox("Enable hand gestures (middle pinch=cycle, index pinch/1-finger=click, 2-finger=double)")
         self.chk_hand_gestures.setChecked(self.settings.interaction.enable_hand_gestures)
+        self.chk_two_hand_start = QCheckBox("Enable 2-hand start/stop (2 hands to start, 2 open hands to stop)")
+        self.chk_two_hand_start.setChecked(self.settings.interaction.two_hand_start_enabled)
         self.chk_click_actions = QCheckBox("Enable OS click / double-click actions")
         self.chk_click_actions.setChecked(self.settings.interaction.enable_click_actions)
-        for w in (self.chk_discovery_ring, self.chk_show_circle, self.chk_hand_gestures, self.chk_click_actions):
+        for w in (self.chk_discovery_ring, self.chk_show_circle, self.chk_hand_gestures, self.chk_two_hand_start, self.chk_click_actions):
             w.toggled.connect(self._on_tuning_changed)
         self.spn_ring_radius.valueChanged.connect(self._on_tuning_changed)
         self.spn_max_elements.valueChanged.connect(self._on_tuning_changed)
@@ -637,6 +639,7 @@ class DashboardWindow(QMainWindow):
         inf.addRow("", self.chk_discovery_ring)
         inf.addRow("", self.chk_show_circle)
         inf.addRow("", self.chk_hand_gestures)
+        inf.addRow("", self.chk_two_hand_start)
         inf.addRow("", self.chk_click_actions)
         tune_layout.addWidget(inter_group)
 
@@ -737,7 +740,7 @@ class DashboardWindow(QMainWindow):
         tune_layout.addWidget(desk_group)
 
         note = QLabel(
-            "Gaze tracking alone never moves the real mouse cursor. OS clicks fire only on explicit 1-finger (click) or 2-finger (double-click) gestures when enabled (press Ctrl+Alt+Shift+E to stop immediately)."
+            "Gaze tracking alone never moves the real mouse cursor. OS clicks fire only on explicit thumb+index pinch / 1-finger (click) or 2-finger (double-click) gestures when enabled (press Ctrl+Alt+Shift+E to stop immediately)."
         )
         note.setWordWrap(True)
         note.setStyleSheet("color: #7E8A9B; font-size: 11px; padding: 4px;")
@@ -1007,6 +1010,7 @@ class DashboardWindow(QMainWindow):
         self.settings.interaction.ring_radius_px = int(self.spn_ring_radius.value())
         self.settings.interaction.max_detected_elements = int(self.spn_max_elements.value())
         self.settings.interaction.enable_hand_gestures = self.chk_hand_gestures.isChecked()
+        self.settings.interaction.two_hand_start_enabled = self.chk_two_hand_start.isChecked()
         self.settings.interaction.enable_click_actions = self.chk_click_actions.isChecked()
 
         self.settings.grid.enabled = self.chk_grid_enabled.isChecked()

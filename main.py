@@ -321,6 +321,8 @@ class Eye68Controller(QObject):
         self._two_hand_starter = TwoHandStartDetector(
             hold_frames=int(self.settings.interaction.two_hand_start_hold_frames)
         )
+        self._two_hand_stopper = TwoHandStartDetector(hold_frames=5, min_hold_sec=0.55)
+        self._stop_last_hand_ts = -1.0
         self._standby_active = False
         self._standby_last_hand_ts = -1.0
         self._standby_timer = QTimer(self)
@@ -754,7 +756,7 @@ class Eye68Controller(QObject):
         if self.settings.interaction.two_hand_start_enabled:
             self._start_two_hand_standby()
 
-    def _start_two_hand_standby(self, cooldown_sec: float = 0.0) -> None:
+    def _start_two_hand_standby(self, cooldown_sec: float = 0.0, *, require_release: bool = False) -> None:
         if self.pipeline.is_running or self._is_shutting_down:
             return
         if not self.settings.interaction.two_hand_start_enabled:
@@ -766,8 +768,11 @@ class Eye68Controller(QObject):
             return
         self._two_hand_starter.hold_frames = max(1, int(self.settings.interaction.two_hand_start_hold_frames))
         self._two_hand_starter.reset()
-        if cooldown_sec > 0.0:
-            self._two_hand_starter.disarm_until(time.perf_counter() + float(cooldown_sec))
+        if cooldown_sec > 0.0 or require_release:
+            self._two_hand_starter.disarm_until(
+                time.perf_counter() + float(cooldown_sec),
+                require_release=require_release,
+            )
         self._standby_last_hand_ts = -1.0
         self._standby_active = True
         self.hand_tracker.set_standby_only(True)
@@ -808,12 +813,12 @@ class Eye68Controller(QObject):
         if self._two_hand_starter.update(snap.hand_count, snap.timestamp_sec):
             logger.info("Two hands detected — starting EYE68 tracking")
             self.tray.notify("EYE68 Tracking Started", "Detected 2 hands — eye tracking is now active.")
-            self.start_tracking()
+            self.start_tracking(from_two_hands=True)
             return
         label = "STANDBY (1/2 HANDS)" if snap.hand_count == 1 else "STANDBY (2 HANDS)"
         self.dashboard.set_running_state(False, label)
 
-    def start_tracking(self) -> None:
+    def start_tracking(self, *, from_two_hands: bool = False) -> None:
         model_path = self.settings.tracking.resolved_model_path()
         if not model_path.is_file():
             self.dashboard.show_error(
@@ -824,6 +829,12 @@ class Eye68Controller(QObject):
             return
         # Transition smoothly from 2-hand standby without closing/reopening the webcam.
         self._stop_two_hand_standby(stop_camera=False)
+        self._two_hand_stopper.reset()
+        self._two_hand_stopper.disarm_until(
+            time.perf_counter() + (2.0 if from_two_hands else 1.0),
+            require_release=from_two_hands,
+        )
+        self._stop_last_hand_ts = -1.0
         self._last_frame_id = -1
         self._active_grid_cell = None
         self._active_grid_frac = 0.0
@@ -844,7 +855,13 @@ class Eye68Controller(QObject):
         self.dashboard.set_running_state(True, "TRACKING")
         self.tray.set_running(True, "Tracking")
 
-    def stop_tracking(self, status_label: str = "STOPPED", *, rearm_standby: bool | None = None) -> None:
+    def stop_tracking(
+        self,
+        status_label: str = "STOPPED",
+        *,
+        rearm_standby: bool | None = None,
+        require_standby_release: bool = False,
+    ) -> None:
         self._poll_timer.stop()
         self._stop_two_hand_standby(stop_camera=False)
         self.hand_tracker.stop()
@@ -864,7 +881,7 @@ class Eye68Controller(QObject):
             else bool(rearm_standby)
         )
         if should_rearm and not self._is_shutting_down:
-            self._start_two_hand_standby(cooldown_sec=2.0)
+            self._start_two_hand_standby(cooldown_sec=2.0, require_release=require_standby_release)
         else:
             self.dashboard.set_running_state(False, status_label)
             self.tray.set_running(False, status_label.title())
@@ -1203,6 +1220,21 @@ class Eye68Controller(QObject):
 
         # Sync open-hand move gesture -> unlocks eye movement (fist / lowered = locked dead-still!).
         hand_snap = self.hand_tracker.get_latest_snapshot()
+        # Two open hands held steady -> stop tracking back into standby (requires hand release to avoid bounce).
+        if (
+            hand_snap is not None
+            and self.settings.interaction.two_hand_start_enabled
+            and self.settings.interaction.enable_hand_gestures
+            and self._cal_window is None
+            and self._acc_window is None
+            and hand_snap.timestamp_sec != self._stop_last_hand_ts
+        ):
+            self._stop_last_hand_ts = hand_snap.timestamp_sec
+            if self._two_hand_stopper.update(hand_snap.open_hand_count, hand_snap.timestamp_sec):
+                logger.info("Two open hands detected — stopping EYE68 tracking")
+                self.tray.notify("EYE68 Tracking Stopped", "Detected 2 open hands — tracking returned to standby.")
+                self.stop_tracking(status_label="STOPPED", rearm_standby=True, require_standby_release=True)
+                return
         hand_steering = bool(
             self.settings.filter.open_hand_move_enabled
             and self.settings.interaction.enable_hand_gestures
@@ -1254,7 +1286,7 @@ class Eye68Controller(QObject):
                 el = self._detected_elements[self._selected_element_idx]
                 elem_text = f"{cell_prefix}{self._selected_element_idx + 1}/{len(self._detected_elements)}: {el.label}"
             else:
-                elem_text = f"{cell_prefix}{len(self._detected_elements)} detected (pinch to cycle)"
+                elem_text = f"{cell_prefix}{len(self._detected_elements)} detected (middle pinch to cycle)"
 
         if is_new_frame:
             self._last_frame_id = snap.frame_id

@@ -229,6 +229,8 @@ class InteractionSettings:
     ring_radius_px: int = 140
     max_detected_elements: int = 60
     enable_hand_gestures: bool = True
+    two_hand_start_enabled: bool = True
+    two_hand_start_hold_frames: int = 4
     enable_click_actions: bool = True
     open_hand_hold_frames: int = 2
     open_hand_release_frames: int = 2
