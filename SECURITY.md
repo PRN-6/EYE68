@@ -13,7 +13,7 @@
 
 | Version | Supported |
 | --- | --- |
-| `v0.1.0` (`0.1.x`, pre-release) | Yes |
+| `v0.1.1` (`0.1.x`, pre-release) | Yes |
 
 ## Reporting a Vulnerability
 

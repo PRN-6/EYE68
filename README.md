@@ -3,7 +3,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6)
 ![Python](https://img.shields.io/badge/python-3.10--3.12-3776AB)
 ![Offline](https://img.shields.io/badge/offline-100%25-success)
-![Version](https://img.shields.io/badge/version-v0.1.0--prerelease-D4FF00?labelColor=171A21)
+![Version](https://img.shields.io/badge/version-v0.1.1--prerelease-D4FF00?labelColor=171A21)
 ![Tests](https://img.shields.io/badge/pytest-75%20passed-brightgreen)
 
 **EYE68** is a 100% offline Windows desktop application that tracks eye gaze using an ordinary laptop webcam and renders an **independent `#D4FF00` virtual cursor**, paired with **Jump-and-Park stabilization**, an optional **`4×4` Grid Mode**, a **batched UI Automation discovery ring**, and **opt-in hand-gesture clicking**.

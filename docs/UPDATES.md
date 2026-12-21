@@ -7,7 +7,7 @@ A chronological, module-level tracker so contributors can quickly see **what was
 
 ---
 
-## Unreleased — `feat/three-finger-pinch-and-two-hand-control` (2026-12-20)
+## Release `v0.1.1` — Pre-release (2026-12-21)
 
 ### Added / Changed (Session Dashboard, Free Gaze & Safe Click Defaults)
 

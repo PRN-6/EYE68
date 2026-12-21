@@ -46,8 +46,8 @@ if exist "%MP_DLL%" set "MP_DLL_ARG=--include-data-files=%MP_DLL%=mediapipe\task
     --windows-icon-from-ico=assets\eye68.ico ^
     --company-name=EYE68 ^
     --product-name=EYE68 ^
-    --file-version=0.1.0.0 ^
-    --product-version=0.1.0.0 ^
+    --file-version=0.1.1.0 ^
+    --product-version=0.1.1.0 ^
     --file-description="EYE68 Eye-Controlled Virtual Cursor" ^
     --output-dir=build\nuitka ^
     --output-filename=EYE68.exe ^

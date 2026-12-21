@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21 (Pre-release)
+
+Small patch release bundling desktop icon discovery, hands-free 2-hand start/stop, 3-finger pinch cycling, strict click guards, the redesigned session dashboard with Free gaze mode, and default-off OS click safety.
+
 ### Added
 
 - **Session Dashboard, Free Gaze & Motion Modes (`feat/three-finger-pinch-and-two-hand-control`)**:

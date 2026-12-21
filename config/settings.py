@@ -13,7 +13,7 @@ from config.paths import default_hand_model_path as _resolve_default_hand_model_
 from config.paths import default_model_path as _resolve_default_model_path
 from config.paths import user_data_dir as _resolve_user_data_dir
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.1.1"
 
 
 def project_root() -> Path:

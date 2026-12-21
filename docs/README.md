@@ -1,6 +1,6 @@
 # EYE68 Documentation
 
-Welcome to the documentation hub for **EYE68** (`v0.1.0`, pre-release, 2026-12-19) — an offline Windows desktop application combining **hybrid neural + landmark eye-gaze tracking** (MobileOne-S0 Gaze360 ONNX + MediaPipe), **Jump-and-Park fixation stabilization**, **invisible-by-default `4×4` Grid Snap**, a **batched UIA discovery ring**, and **opt-in hand-gesture clicking**.
+Welcome to the documentation hub for **EYE68** (`v0.1.1`, pre-release, 2026-12-21) — an offline Windows desktop application combining **hybrid neural + landmark eye-gaze tracking** (MobileOne-S0 Gaze360 ONNX + MediaPipe), **Jump-and-Park fixation stabilization**, **invisible-by-default `4×4` Grid Snap**, a **batched UIA discovery ring**, and **opt-in hand-gesture clicking**.
 
 > **Quick link for reviewers:** Check **[UPDATES.md](./UPDATES.md)** for the concise, module-by-module log of what was **Added / Updated / Changed** per commit, and **[CHANGELOG.md](../CHANGELOG.md)** for versioned release notes.
 

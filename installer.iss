@@ -1,7 +1,7 @@
 ; Inno Setup script for EYE68 (Windows 10/11 x64, per-user non-admin install)
 #define MyAppName "EYE68"
-#define MyAppVersion "0.1.0"
-#define MyAppVersionFull "0.1.0.0"
+#define MyAppVersion "0.1.1"
+#define MyAppVersionFull "0.1.1.0"
 #define MyAppPublisher "EYE68"
 #define MyAppExeName "EYE68.exe"
 #ifndef SourceDir

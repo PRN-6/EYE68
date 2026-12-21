@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eye68"
-version = "0.1.0"
+version = "0.1.1"
 description = "EYE68 Phase 1: Offline webcam-based eye-controlled virtual cursor for Windows."
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
